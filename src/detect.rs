@@ -275,6 +275,17 @@ fn sibling(sheet: &Path, name: &str) -> PathBuf {
     sheet.parent().unwrap_or(Path::new(".")).join(name)
 }
 
+/// The files a disc sheet (.cue, .gdi, .m3u) points at, relative to the
+/// sheet's folder. Anything else points at nothing.
+pub fn sheet_files(path: &Path) -> Vec<PathBuf> {
+    match ext_lower(path).as_str() {
+        ".cue" => parse_cue(path),
+        ".gdi" => parse_gdi(path),
+        ".m3u" => parse_m3u(path),
+        _ => Vec::new(),
+    }
+}
+
 /// `FILE "Game (Track 1).bin" BINARY` lines of a .cue sheet.
 fn parse_cue(path: &Path) -> Vec<PathBuf> {
     let Ok(text) = fs::read_to_string(path) else { return Vec::new() };

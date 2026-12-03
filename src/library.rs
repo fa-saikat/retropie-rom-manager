@@ -431,12 +431,23 @@ fn install_zip(src: &Path, target_dir: &Path, system: &SystemDef) -> Result<Inst
     let tmp_dir = tempfile::Builder::new().prefix("retropie-rom-manager-").tempdir()?;
     extract_zip(src, tmp_dir.path())?;
 
-    let mut moved = Vec::new();
-    for entry in walk_files(tmp_dir.path())? {
-        let ext = ext_lower(&entry);
-        if !rom_exts.contains(&ext.as_str()) {
-            continue;
+    let wanted = files_to_install(&walk_files(tmp_dir.path())?, &rom_exts);
+    let is_disc = wanted.iter().any(|f| !crate::detect::sheet_files(f).is_empty());
+    if is_disc {
+        // A sheet names its tracks, so none of them can be renamed to dodge
+        // a clash: refuse before moving anything, as moving a game does.
+        if let Some(taken) = wanted.iter().find(|f| target_dir.join(f.file_name().unwrap()).exists()) {
+            return Err(anyhow!(
+                "~/RetroPie/roms/{} already has a file named '{}'",
+                system.folder,
+                taken.file_name().unwrap().to_string_lossy()
+            ));
         }
+        fs::create_dir_all(target_dir)?;
+    }
+
+    let mut moved = Vec::new();
+    for entry in wanted {
         let file_name = entry.file_name().unwrap().to_string_lossy().to_string();
         let dest = unique_dest(target_dir, &file_name);
         fs::rename(&entry, &dest).or_else(|_| fs::copy(&entry, &dest).map(|_| ()))?;
@@ -463,6 +474,37 @@ fn install_zip(src: &Path, target_dir: &Path, system: &SystemDef) -> Result<Inst
         summary: format!("extracted {} file(s) -> {}", moved.len(), names.join(", ")),
         files: moved,
     })
+}
+
+/// The extracted files worth keeping: every file with one of `rom_exts`,
+/// plus whatever the disc sheets among them point at (the .bin and .raw
+/// tracks of a .cue or .gdi, the sheets of an .m3u), which usually have an
+/// extension the system wouldn't take on its own.
+fn files_to_install(extracted: &[PathBuf], rom_exts: &[&str]) -> Vec<PathBuf> {
+    let mut wanted: Vec<PathBuf> = extracted
+        .iter()
+        .filter(|f| rom_exts.contains(&ext_lower(f).as_str()))
+        .cloned()
+        .collect();
+    let mut i = 0;
+    while i < wanted.len() {
+        for track in crate::detect::sheet_files(&wanted[i]) {
+            if let Some(found) = extracted.iter().find(|f| same_file(f, &track)) {
+                if !wanted.contains(found) {
+                    wanted.push(found.clone());
+                }
+            }
+        }
+        i += 1;
+    }
+    wanted
+}
+
+/// Sheets are written on Windows as often as not, so `track01.BIN` in a
+/// sheet still means the `track01.bin` next to it.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a.parent() == b.parent()
+        && a.file_name().map(|n| n.to_string_lossy().to_lowercase()) == b.file_name().map(|n| n.to_string_lossy().to_lowercase())
 }
 
 fn walk_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
@@ -687,6 +729,83 @@ mod tests {
         assert_eq!(format_size(2 * 1024 * 1024), "2.0 MB");
         assert_eq!(format_size(449 * 1024 * 1024), "449 MB");
         assert_eq!(format_size(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+    }
+
+    fn zip_of(dir: &Path, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        use std::io::Write;
+        let path = dir.join(name);
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        for (inner, bytes) in files {
+            zip.start_file(*inner, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        names.sort();
+        names
+    }
+
+    const GDI: &[u8] = b"3\n1 0 4 2352 \"MK Gold (Track 1).bin\" 0\n2 756 0 2352 \"MK Gold (Track 2).raw\" 0\n3 45000 4 2352 \"MK Gold (Track 3).BIN\" 0\n";
+    const CUE: &[u8] = b"FILE \"MK Gold (Track 1).bin\" BINARY\n  TRACK 01 MODE1/2352\nFILE \"MK Gold (Track 4).bin\" BINARY\n  TRACK 04 AUDIO\n";
+
+    #[test]
+    fn zipped_disc_keeps_the_tracks_its_sheets_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = zip_of(
+            tmp.path(),
+            "MK Gold.zip",
+            &[
+                ("MK Gold/MK Gold.gdi", GDI),
+                ("MK Gold/MK Gold.cue", CUE),
+                ("MK Gold/MK Gold (Track 1).bin", &[1; 4096]),
+                ("MK Gold/MK Gold (Track 2).raw", &[2; 4096]),
+                ("MK Gold/MK Gold (Track 3).bin", &[3; 4096]),
+                ("MK Gold/MK Gold (Track 4).bin", &[4; 4096]),
+                ("MK Gold/readme.txt", b"hi"),
+            ],
+        );
+        let target = tmp.path().join("dreamcast");
+        fs::create_dir_all(&target).unwrap();
+
+        let done = install_file_into(&src, &dreamcast_system(), &target).unwrap();
+
+        assert_eq!(done.files.len(), 6);
+        assert_eq!(
+            names_in(&target),
+            [
+                "MK Gold (Track 1).bin",
+                "MK Gold (Track 2).raw",
+                "MK Gold (Track 3).bin",
+                "MK Gold (Track 4).bin",
+                "MK Gold.cue",
+                "MK Gold.gdi",
+            ]
+        );
+        assert_eq!(fs::metadata(target.join("MK Gold (Track 3).bin")).unwrap().len(), 4096);
+        let files: Vec<PathBuf> = fs::read_dir(&target).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(group_for_test(&dreamcast_system(), files).len(), 1);
+    }
+
+    #[test]
+    fn zipped_disc_refuses_to_rename_a_track_over_a_clash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = zip_of(
+            tmp.path(),
+            "Game.zip",
+            &[("disc.gdi", b"1\n1 0 4 2352 track01.bin 0\n"), ("track01.bin", &[1; 64])],
+        );
+        let target = tmp.path().join("dreamcast");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("track01.bin"), b"another game").unwrap();
+
+        assert!(install_file_into(&src, &dreamcast_system(), &target).is_err());
+        assert_eq!(names_in(&target), ["track01.bin"]);
+        assert_eq!(fs::read(target.join("track01.bin")).unwrap(), b"another game");
     }
 
     /// Test-only helper that runs the same grouping logic as
