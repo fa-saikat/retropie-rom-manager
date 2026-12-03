@@ -1,3 +1,12 @@
+retropie-rom-manager (2.5.0-1) unstable; urgency=low
+
+  * Zipped disc games, such as a Dreamcast .gdi or .cue with its tracks,
+    are installed with all their .bin and .raw track files instead of only
+    the sheet. A track that would clash with a file already in the ROM
+    folder stops the install instead of being renamed.
+
+ -- FA Saikat <fahimabrar.saikat@gmail.com>  Thu, 03 Dec 2026 22:13:07 +0600
+
 retropie-rom-manager (2.4.0-1) unstable; urgency=low
 
   * Big Picture, a TV mode started with --big-picture: your systems as tabs,
