@@ -1,3 +1,11 @@
+retropie-rom-manager (2.5.1-1) unstable; urgency=low
+
+  * Starting ROM Manager no longer shows the desktop or other windows
+    through it for a moment before it draws. The window opens filled with
+    its background colour, and with the library already read.
+
+ -- FA Saikat <fahimabrar.saikat@gmail.com>  Thu, 10 Dec 2026 16:02:01 +0600
+
 retropie-rom-manager (2.5.0-1) unstable; urgency=low
 
   * Zipped disc games, such as a Dreamcast .gdi or .cue with its tracks,
