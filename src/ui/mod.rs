@@ -13,4 +13,4 @@ mod sidebar;
 
 pub use browser::KEY_CONTEXT as BROWSER_KEY_CONTEXT;
 pub use browser::{Activate, Back, Close, FocusFiles, FocusPlaces, MoveDown, MoveUp};
-pub use root::{request_quit, FocusSearch, Quit, RootView, KEY_CONTEXT};
+pub use root::{request_quit, FocusSearch, Quit, RootView, Startup, KEY_CONTEXT};

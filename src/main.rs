@@ -13,8 +13,9 @@ mod systems;
 mod theme;
 mod ui;
 
-use gpui_kit::component::{dialog, Theme, ThemeMode};
-use gpui_kit::{size, AppContext, Bounds, KeyBinding, NoAction, Size, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui_kit::component::{dialog, ActiveTheme, Theme, ThemeMode};
+use gpui_kit::{size, AppContext, Bounds, KeyBinding, NoAction, Rgba, Size, TitlebarOptions, WindowBounds, WindowOptions};
+use std::time::Instant;
 use ui::{nav, osk};
 use ui::scale::{self, px};
 
@@ -22,6 +23,7 @@ use ui::scale::{self, px};
 const SEARCH: &str = "LibrarySearch > Input";
 
 fn main() {
+    let started = Instant::now();
     let options = match cli::parse(std::env::args().skip(1)) {
         Ok(cli::Command::Run(options)) => options,
         Ok(cli::Command::Help) => {
@@ -40,6 +42,10 @@ fn main() {
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,wgpu_hal=off")).init();
     log::info!("{}", cli::version());
+
+    // Read the library while GPUI starts up, so the window opens with
+    // something to draw instead of waiting on the disk once it's up (#71).
+    let startup = std::thread::spawn(ui::Startup::read);
 
     gpui_kit::application()
         .with_assets(assets::AppAssets)
@@ -126,6 +132,16 @@ fn main() {
                 height: wanted.height.max(min_size.height),
             };
 
+            let startup = startup.join().expect("reading the library panicked");
+            // The first frame is drawn with the opening system's accent, so
+            // the window's background is in its colours from the start.
+            theme::apply_accent(startup.selected.accent, cx);
+            // Until the first frame, X fills the window with this instead
+            // of showing what's behind it (#71).
+            let Rgba { r, g, b, .. } = cx.theme().background.into();
+            let channel = |c: f32| (c.clamp(0., 1.) * 255.).round() as u32;
+            gpui_linux::set_initial_window_background(channel(r) << 16 | channel(g) << 8 | channel(b));
+
             let window_options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, window_size, cx))),
                 window_min_size: Some(min_size),
@@ -136,6 +152,7 @@ fn main() {
                 app_id: Some("retropie-rom-manager".into()),
                 ..Default::default()
             };
+            log::info!("opening the window {:?} after start", started.elapsed());
             gpui_kit::open_window(window_options, cx, move |window, cx| {
                 // Opening with fullscreen bounds isn't honoured on X11, so
                 // ask the window manager once the window exists. The app
@@ -144,8 +161,9 @@ fn main() {
                 if options.fullscreen || options.big_picture {
                     window.toggle_fullscreen();
                 }
+                window.on_next_frame(move |_, _| log::info!("first frame {:?} after start", started.elapsed()));
                 cx.new(|cx| {
-                    let mut view = ui::RootView::new(window, cx);
+                    let mut view = ui::RootView::new(startup, window, cx);
                     // No mouse is expected in fullscreen, so show where the keys are.
                     if options.fullscreen {
                         view.show_focus();

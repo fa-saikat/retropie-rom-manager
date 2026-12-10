@@ -29,6 +29,9 @@ log = "0.4"
 gilrs = "0.11"
 # Hands gamepad input from its reader thread to the UI. GPUI already uses it.
 async-channel = "2"
+# GPUI's Linux backend, already built for gpui-kit. Used directly only to
+# give new windows an opaque background (see the patch below).
+gpui-pre-linux = "0.3.8"
 
 [profile.release]
 # Whole-program optimisation: faster layout and animation math on slow CPUs
@@ -41,6 +44,10 @@ codegen-units = 1
 # buffers (blank window on Mali-G31). Drop once this is fixed upstream:
 # https://github.com/zed-industries/zed/issues/65765
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+# gpui-pre-linux 0.3.8 with set_initial_window_background(), so an X11
+# window is filled with the theme's background as it maps instead of
+# showing what's behind it until the first frame (#71).
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 
 [package.metadata.deb]
 maintainer = "Fahim A Saikat <fahimabrar.saikat@gmail.com>"

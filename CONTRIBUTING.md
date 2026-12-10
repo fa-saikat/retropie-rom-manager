@@ -32,7 +32,10 @@ If rustc crashes with a stack overflow while compiling `gpui-component`, set `RU
 
 Debug builds read a few `ROM_MANAGER_*` environment variables that open the app straight into a given system, dialog or view. They're listed at the end of the README's "Building" section.
 
-`vendor/gpui-pre-wgpu` is a patched copy of a GPUI crate, for [zed#65765](https://github.com/zed-industries/zed/issues/65765). Leave it alone unless you're working on that fix, and expect it to go away once upstream has it.
+`vendor/` holds patched copies of two GPUI crates. Leave them alone unless you're working on what they fix:
+
+- `vendor/gpui-pre-wgpu`, for [zed#65765](https://github.com/zed-industries/zed/issues/65765). Expect it to go away once upstream has the fix.
+- `vendor/gpui-pre-linux`, which adds `set_initial_window_background()` so an X11 window is filled with the theme's background as it maps, instead of showing what's behind it until the first frame ([#71](https://github.com/fa-saikat/retropie-rom-manager/issues/71)). The patch is marked `retropie-rom-manager#71` in the source. When bumping `gpui-kit`, re-copy the crate from the new release and apply it again.
 
 ## Pull requests
 
