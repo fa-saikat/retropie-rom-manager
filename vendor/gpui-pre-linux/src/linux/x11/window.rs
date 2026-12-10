@@ -507,9 +507,18 @@ impl X11WindowState {
             id
         };
 
+        // Patched (retropie-rom-manager#71): an opaque background the server
+        // paints as the window maps, so a compositor doesn't show what's
+        // behind it until the first frame. The ARGB visual takes the alpha in
+        // the top byte.
+        let background_pixel = crate::initial_window_background().map(|rgb| match visual.depth {
+            32 => 0xFF00_0000 | rgb,
+            _ => rgb,
+        });
         let win_aux = xproto::CreateWindowAux::new()
             // https://stackoverflow.com/questions/43218127/x11-xlib-xcb-creating-a-window-requires-border-pixel-if-specifying-colormap-wh
             .border_pixel(visual_set.black_pixel)
+            .background_pixel(background_pixel)
             .colormap(colormap)
             .override_redirect((params.kind == WindowKind::PopUp) as u32)
             .event_mask(

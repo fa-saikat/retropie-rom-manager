@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crate::{cli, config};
 use crate::detect;
 use crate::launch;
-use crate::library::{self, GameEntry};
+use crate::library::{self, GameEntry, Libraries};
 use crate::scraper::{self, GameMeta, ScrapeStatus, ScraperSettings};
 use crate::skyscraper_setup;
 use crate::systems::{self, SystemDef};
@@ -84,6 +84,46 @@ pub struct RunningGame {
     pub emulator: String,
 }
 
+/// What the window opens on, read from disk before it's opened, so it
+/// doesn't sit mapped and empty while the ROM folders are listed (#71).
+pub struct Startup {
+    libraries: Libraries,
+    /// The user's own picks, as saved by `config`.
+    saved: Vec<&'static str>,
+    /// The system the window opens on.
+    pub selected: &'static SystemDef,
+}
+
+impl Startup {
+    /// Plain file reads, no GPUI, so it can run on any thread.
+    pub fn read() -> Self {
+        let started = Instant::now();
+        let libraries = library::list_all_installed();
+        let saved = config::load_enabled();
+        // Debug builds can pick the opening system with
+        // ROM_MANAGER_SYSTEM=<id>, for screenshots.
+        let requested = cfg!(debug_assertions)
+            .then(|| std::env::var("ROM_MANAGER_SYSTEM").ok())
+            .flatten()
+            .and_then(|id| systems::by_id(&id));
+        let selected = opening_system(&libraries, &saved, requested);
+        log::info!("read the library in {:?}", started.elapsed());
+        Self { libraries, saved, selected }
+    }
+}
+
+/// The system to open on: the one asked for if it's listed, otherwise the
+/// first with something in it, then the first listed at all.
+fn opening_system(libraries: &Libraries, saved: &[&str], requested: Option<&'static SystemDef>) -> &'static SystemDef {
+    let has_games = |id: &str| libraries.iter().any(|(s, games)| s.id == id && !games.is_empty());
+    let listed = |s: &SystemDef| saved.contains(&s.id) || has_games(s.id);
+    requested
+        .filter(|s| listed(s))
+        .or_else(|| systems::SYSTEMS.iter().find(|s| has_games(s.id)))
+        .or_else(|| systems::SYSTEMS.iter().find(|s| listed(s)))
+        .unwrap_or(&systems::SYSTEMS[0])
+}
+
 pub struct RootView {
     /// The TV mode from `--big-picture`, when it's on.
     pub(super) big_picture: Option<super::bigpicture::BigPicture>,
@@ -137,7 +177,7 @@ pub struct RootView {
 }
 
 impl RootView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(startup: Startup, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search games"));
         let subscription = cx.subscribe_in(&search, window, |this, state, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
@@ -155,18 +195,12 @@ impl RootView {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
 
-        // Debug builds can pick the opening system with
-        // ROM_MANAGER_SYSTEM=<id>, for screenshots.
-        let requested = cfg!(debug_assertions)
-            .then(|| std::env::var("ROM_MANAGER_SYSTEM").ok())
-            .flatten()
-            .and_then(|id| systems::by_id(&id));
         let mut view = Self {
             big_picture: None,
             page: Page::System,
-            selected: requested.unwrap_or(&systems::SYSTEMS[0]),
+            selected: startup.selected,
             enabled: Vec::new(),
-            saved: config::load_enabled(),
+            saved: startup.saved,
             runnable: HashSet::new(),
             running: None,
             games: Vec::new(),
@@ -203,13 +237,7 @@ impl RootView {
         window.on_window_should_close(cx, move |window, cx| {
             this.update(cx, |view, cx| view.request_quit(window, cx)).is_err()
         });
-        view.refresh(cx);
-        // Otherwise open on the first listed system that has something in it.
-        let first_with_games = view.enabled.iter().find(|s| view.counts.get(s.id).is_some_and(|n| *n > 0));
-        if let Some(system) = requested.or(first_with_games.copied()) {
-            view.selected = system;
-            view.refresh(cx);
-        }
+        view.load(startup.libraries, cx);
         theme::apply_accent(view.selected.accent, cx);
         #[cfg(debug_assertions)]
         cx.defer_in(window, Self::debug_startup);
@@ -273,10 +301,11 @@ impl RootView {
     /// system's games and gamelist, per-system counts, and the scraper and
     /// emulator environment.
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
-        let libraries: Vec<(&'static SystemDef, Vec<GameEntry>)> = systems::SYSTEMS
-            .iter()
-            .map(|s| (s, library::list_installed_games(s).unwrap_or_default()))
-            .collect();
+        self.load(library::list_all_installed(), cx);
+    }
+
+    /// `refresh`, with every system's games already read.
+    fn load(&mut self, libraries: Libraries, cx: &mut Context<Self>) {
         self.counts = libraries.iter().map(|(s, games)| (s.id, games.len())).collect();
         self.enabled = systems::SYSTEMS
             .iter()
@@ -306,7 +335,7 @@ impl RootView {
 
     /// Look inside every listed system's games, off the UI thread, for any
     /// that belong to a different system.
-    fn audit(&mut self, libraries: Vec<(&'static SystemDef, Vec<GameEntry>)>, cx: &mut Context<Self>) {
+    fn audit(&mut self, libraries: Libraries, cx: &mut Context<Self>) {
         self.audit_generation += 1;
         let generation = self.audit_generation;
         let cache = self.detect_cache.clone();
@@ -1049,5 +1078,42 @@ impl Render for RootView {
                 }
             })
             .children(osk)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: GPUI's `test` attribute would shadow the built-in one.
+    use super::{opening_system, systems, GameEntry, Libraries, PathBuf};
+
+    fn libraries(with_games: &[&str]) -> Libraries {
+        let game = GameEntry { name: "Game".into(), files: vec![PathBuf::from("Game.bin")] };
+        systems::SYSTEMS
+            .iter()
+            .map(|s| (s, if with_games.contains(&s.id) { vec![game.clone()] } else { Vec::new() }))
+            .collect()
+    }
+
+    #[test]
+    fn opens_on_the_first_system_with_games() {
+        let libs = libraries(&["snes", "megadrive"]);
+        assert_eq!(opening_system(&libs, &["arcade"], None).id, "megadrive");
+    }
+
+    #[test]
+    fn opens_on_the_first_saved_system_when_none_have_games() {
+        assert_eq!(opening_system(&libraries(&[]), &["snes", "gba"], None).id, "gba");
+    }
+
+    #[test]
+    fn opens_on_the_first_system_when_nothing_is_listed() {
+        assert_eq!(opening_system(&libraries(&[]), &[], None).id, systems::SYSTEMS[0].id);
+    }
+
+    #[test]
+    fn opens_on_the_requested_system_only_if_listed() {
+        let libs = libraries(&["snes"]);
+        assert_eq!(opening_system(&libs, &["gba"], systems::by_id("gba")).id, "gba");
+        assert_eq!(opening_system(&libs, &[], systems::by_id("gba")).id, "snes");
     }
 }

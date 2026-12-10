@@ -131,6 +131,17 @@ fn is_grouping_prefix(candidate: &str, full: &str) -> bool {
         || remainder.starts_with('.')
 }
 
+/// Every system's installed games, in `SYSTEMS` order.
+pub type Libraries = Vec<(&'static SystemDef, Vec<GameEntry>)>;
+
+/// Read every system's ROM folder. A folder that can't be read counts as empty.
+pub fn list_all_installed() -> Libraries {
+    crate::systems::SYSTEMS
+        .iter()
+        .map(|s| (s, list_installed_games(s).unwrap_or_default()))
+        .collect()
+}
+
 /// Scan `roms/<system>/` and collapse multi-file games (multi-track
 /// .cue/.bin, .gdi + tracks, a .cue plus its generated .srm save, ...) into
 /// one entry per game, the way EmulationStation's game list does it.
