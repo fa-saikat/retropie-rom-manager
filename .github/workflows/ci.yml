@@ -95,7 +95,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            libvulkan-dev libzstd-dev libudev-dev
+            libvulkan-dev libzstd-dev libudev-dev desktop-file-utils
+
+      - name: Validate desktop file
+        run: desktop-file-validate packaging/retropie-rom-manager.desktop
 
       - uses: dtolnay/rust-toolchain@stable
         with:

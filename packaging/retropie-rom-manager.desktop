@@ -8,8 +8,12 @@ Icon=retropie-rom-manager
 Terminal=false
 Categories=Game;Utility;
 StartupNotify=true
-Actions=fullscreen;
+Actions=fullscreen;big-picture;
 
 [Desktop Action fullscreen]
 Name=Open in Fullscreen
 Exec=retropie-rom-manager --fullscreen
+
+[Desktop Action big-picture]
+Name=Open in Big Picture
+Exec=retropie-rom-manager --big-picture
