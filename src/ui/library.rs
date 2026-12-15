@@ -24,7 +24,7 @@ use super::scale::{self, px};
 use super::shape;
 use super::sidebar::{logo_plate, system_glyph, system_tile};
 use crate::covers;
-use crate::library::GameEntry;
+use crate::library::{format_size, GameEntry, Stage};
 use crate::scraper::ScrapeStatus;
 use crate::systems::SystemDef;
 use crate::theme;
@@ -132,6 +132,7 @@ impl RootView {
                                 .p(px(CONTENT_PADDING))
                                 .gap_5()
                                 .child(self.render_header(window.is_fullscreen(), cx))
+                                .children(self.render_adding(window.is_fullscreen(), cx))
                                 .children(self.render_notice(window.is_fullscreen(), cx))
                                 .child(self.render_toolbar(window.is_fullscreen(), cx))
                                 .child(self.render_library(window, cx)),
@@ -251,6 +252,68 @@ impl RootView {
             .children(progress)
     }
 
+    /// ROMs being copied or extracted: which file, how far along, and a bar.
+    /// It sits above the other notices rather than taking their slot, and
+    /// has nothing to focus, so the gamepad passes straight over it.
+    fn render_adding(&self, fullscreen: bool, cx: &App) -> Option<AnyElement> {
+        // Several batches show as one count; the bar follows the one that
+        // has started.
+        let (files, finished) = self.adding.iter().fold((0, 0), |(files, finished), p| {
+            let b = p.lock().unwrap();
+            (files + b.files, finished + b.finished)
+        });
+        let shown = self
+            .adding
+            .iter()
+            .find(|p| p.lock().unwrap().stage.is_some())
+            .or(self.adding.first())?;
+        let (name, stage, done, total) = {
+            let b = shown.lock().unwrap();
+            (b.name.clone(), b.stage, b.done, b.total)
+        };
+
+        let tone = theme::accent(self.selected.accent);
+        let title = std::path::Path::new(&name)
+            .file_stem()
+            .map_or_else(|| name.clone(), |s| s.to_string_lossy().to_string());
+        let lead = if files > 1 {
+            format!("Adding {} of {files} · {title}", (finished + 1).min(files))
+        } else {
+            format!("Adding {title}")
+        };
+        let what = match stage {
+            Some(Stage::Extracting) => format!("Extracting {name}"),
+            Some(Stage::Copying) => format!("Copying {name}"),
+            None => format!("Opening {name}"),
+        };
+        let known = total > 0;
+        let percent = if known { (done as f32 / total as f32 * 100.).clamp(0., 100.) } else { 0. };
+        let amount = if known {
+            format!("{} of {} · {}%", format_size(done), format_size(total), percent.floor() as u32)
+        } else {
+            String::new()
+        };
+
+        let body = v_flex()
+            .gap_1p5()
+            .pt_1p5()
+            .child(
+                Progress::new("add-rom-progress")
+                    .color(tone)
+                    .value(percent)
+                    .loading(!known)
+                    .map(|bar| if fullscreen { bar.large() } else { bar.small() }),
+            )
+            .child(
+                h_flex()
+                    .gap_4()
+                    .justify_between()
+                    .child(div().min_w_0().truncate().child(what))
+                    .child(div().flex_shrink_0().child(amount)),
+            );
+        Some(Self::notice_row_sized(tone, IconName::Download, lead, body, None, fullscreen, cx))
+    }
+
     /// Icon tile + bold lead + muted sentence + optional action, tinted with
     /// `tone`. Shared by the notices that need a button (the kit's `Alert`
     /// has no action slot).
@@ -260,6 +323,19 @@ impl RootView {
         lead: String,
         body: impl IntoElement,
         action: Option<AnyElement>,
+        cx: &App,
+    ) -> AnyElement {
+        Self::notice_row_sized(tone, icon, lead, body, action, false, cx)
+    }
+
+    /// `notice_row`, larger when `large`, for reading from a couch.
+    fn notice_row_sized(
+        tone: Hsla,
+        icon: impl Into<Icon>,
+        lead: String,
+        body: impl IntoElement,
+        action: Option<AnyElement>,
+        large: bool,
         cx: &App,
     ) -> AnyElement {
         let t = cx.theme();
@@ -273,7 +349,7 @@ impl RootView {
             .bg(tone.opacity(0.08))
             .child(
                 div()
-                    .size(px(28.))
+                    .size(px(if large { 40. } else { 28. }))
                     .flex_shrink_0()
                     .rounded(shape::sm())
                     .bg(tone)
@@ -286,7 +362,7 @@ impl RootView {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .text_sm()
+                    .map(|c| if large { c.text_base() } else { c.text_sm() })
                     .child(div().font_semibold().child(lead))
                     .child(div().text_color(t.muted_foreground).child(body)),
             )
@@ -964,3 +1040,4 @@ impl RootView {
             .child(self.reveal_focused(v_flex().children(rows)))
     }
 }
+
