@@ -23,6 +23,7 @@ use super::root::{Page, RootView, ViewMode};
 use super::scale::{self, px};
 use super::shape;
 use super::sidebar::{logo_plate, system_glyph, system_tile};
+use crate::bios::Need;
 use crate::covers;
 use crate::library::{format_size, GameEntry, Stage};
 use crate::scraper::ScrapeStatus;
@@ -370,6 +371,25 @@ impl RootView {
             .into_any_element()
     }
 
+    /// The selected system's emulator is missing a BIOS file its games need.
+    fn bios_blocks(&self) -> bool {
+        self.bios.as_ref().is_some_and(|r| r.blocks())
+    }
+
+    /// The emulator runs without its BIOS but runs more games with it: said
+    /// only when there's nothing more pressing (#74).
+    fn render_bios_recommendation(&self, cx: &App) -> Option<AnyElement> {
+        let report = self.bios.as_ref().filter(|r| r.worst() == Some(Need::Recommended))?;
+        Some(Self::notice_row(
+            theme::accent(self.selected.accent),
+            Icon::new(IconName::Info),
+            format!("{} runs more games with its BIOS", self.selected.display_name),
+            format!("{} is using its built-in replacement. {}", report.emulator.name, report.advice),
+            None,
+            cx,
+        ))
+    }
+
     /// The notice's button, if the notice showing has one. Follows the same
     /// order as `render_notice`.
     pub(super) fn notice_action(&self) -> Option<NoticeAction> {
@@ -380,6 +400,9 @@ impl RootView {
             [] => {}
             [m] => return Some(NoticeAction::MoveOne(m.entry.clone(), m.to)),
             _ => return Some(NoticeAction::MoveAll),
+        }
+        if self.bios_blocks() {
+            return None;
         }
         if !self.skyscraper_installed {
             return self.can_install_skyscraper.then_some(NoticeAction::InstallSkyscraper);
@@ -492,6 +515,19 @@ impl RootView {
                 cx,
             ));
         }
+        // Games here won't start until a BIOS file is added (#74).
+        if self.bios_blocks() {
+            let report = self.bios.as_ref()?;
+            let games = if report.cd_games_only() { "CD games" } else { "games" };
+            return Some(Self::notice_row(
+                t.warning,
+                Icon::new(IconName::TriangleAlert),
+                format!("{} needs a BIOS file to play {games}", self.selected.display_name),
+                report.advice.clone(),
+                None,
+                cx,
+            ));
+        }
         if !self.skyscraper_installed {
             if self.can_install_skyscraper {
                 return Some(Self::notice_row(
@@ -534,7 +570,7 @@ impl RootView {
         }
         let missing = self.unscraped_games().len();
         if missing == 0 || self.scrape.is_some() {
-            return None;
+            return self.render_bios_recommendation(cx);
         }
         Some(Self::notice_row(
             theme::accent(self.selected.accent),

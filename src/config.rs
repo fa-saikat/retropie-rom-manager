@@ -76,8 +76,37 @@ pub fn save_theme(theme: Theme) -> Result<()> {
     write(file("theme"), if theme == Theme::Dark { "dark\n" } else { "light\n" })
 }
 
+/// The folder emulators read BIOS files from. `~/RetroPie/BIOS` unless
+/// `~/.config/retropie-rom-manager/bios_dir` names another (#74): RetroArch
+/// on RetroPie is set up to look there.
+pub fn bios_dir() -> PathBuf {
+    file("bios_dir")
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|text| parse_dir(&text))
+        .unwrap_or_else(|| crate::library::roms_root().with_file_name("BIOS"))
+}
+
+/// The first line of `text` as a folder, with a leading `~/` expanded.
+fn parse_dir(text: &str) -> Option<PathBuf> {
+    let line = text.lines().next()?.trim();
+    if line.is_empty() {
+        return None;
+    }
+    match line.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir().map(|home| home.join(rest)),
+        None => Some(PathBuf::from(line)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bios_dir_setting_takes_the_first_line_and_expands_home() {
+        assert_eq!(parse_dir("/srv/bios\nignored\n"), Some(PathBuf::from("/srv/bios")));
+        assert_eq!(parse_dir("~/BIOS\n"), dirs::home_dir().map(|h| h.join("BIOS")));
+        assert_eq!(parse_dir("  \n"), None);
+    }
+
     use super::*;
 
     #[test]
