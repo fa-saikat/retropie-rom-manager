@@ -50,6 +50,9 @@ pub struct Nav {
     pub(super) scroll: ScrollHandle,
     /// Scroll the focused card into view on the next paint.
     pub(super) reveal: Rc<Cell<bool>>,
+    /// Where the library's cards or rows were last drawn (see
+    /// `ItemLayout`).
+    pub(super) layout: Rc<Cell<Option<super::library::ItemLayout>>>,
 }
 
 impl Nav {
@@ -59,6 +62,7 @@ impl Nav {
             visible: false,
             scroll: ScrollHandle::new(),
             reveal: Rc::default(),
+            layout: Rc::default(),
         }
     }
 }

@@ -1,5 +1,7 @@
 //! Main column: system header, notices, toolbar and the game grid / list.
 
+use std::ops::Range;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
@@ -99,6 +101,40 @@ pub(super) enum NoticeAction {
     ScrapeMissing,
     /// The BIOS notice's Add BIOS (#75).
     AddBios,
+}
+
+/// What the library's items were laid out for: the view, the number of
+/// columns and the width of a card.
+type LayoutKey = (ViewMode, usize, Pixels);
+
+/// Where the library's items were drawn, in the page's scrolled content.
+/// Every card (or row) is the same height, so the first two rows say where
+/// all of them are.
+#[derive(Clone, Copy)]
+pub(super) struct ItemLayout {
+    key: LayoutKey,
+    /// The first row's top, less the scroll offset it was drawn at.
+    top: Pixels,
+    /// From one row's top to the next.
+    pitch: Pixels,
+    /// The tallest item, which an empty stand-in matches.
+    height: Pixels,
+}
+
+impl ItemLayout {
+    fn measure(key: LayoutKey, items: &[Bounds<Pixels>], scroll_y: Pixels) -> Option<Self> {
+        let columns = key.1;
+        let (first, next_row) = (items.first()?, items.get(columns)?);
+        let pitch = next_row.top() - first.top();
+        let height = items.iter().take(2 * columns).map(|b| b.size.height).fold(Pixels::ZERO, Pixels::max);
+        (pitch > Pixels::ZERO).then_some(Self { key, top: first.top() - scroll_y, pitch, height })
+    }
+}
+
+/// An empty box for an item in `row` when `drawn` leaves that row out.
+fn stand_in(drawn: &Option<(Range<usize>, Pixels)>, row: usize) -> Option<Div> {
+    let (rows, height) = drawn.as_ref()?;
+    (!rows.contains(&row)).then(|| div().h(*height))
 }
 
 /// First genre only — ScreenScraper often sends "Shooter / Run and gun".
@@ -740,27 +776,55 @@ impl RootView {
             )
     }
 
-    /// Keeps the focused card or row in view: the container's children are
-    /// the library's items, in order.
-    fn reveal_focused(&self, container: Div) -> Div {
-        let Some(nav::Focus::Library(ix)) = self.nav.visible.then_some(self.nav.focus) else { return container };
-        let (scroll, reveal) = (self.nav.scroll.clone(), self.nav.reveal.clone());
+    /// Measures where the library's items were drawn, for the next frame,
+    /// and keeps the focused card or row in view. The container's children
+    /// are the library's items, in order.
+    fn track_items(&self, container: Div, key: LayoutKey) -> Div {
+        let focused = match self.nav.visible.then_some(self.nav.focus) {
+            Some(nav::Focus::Library(ix)) => Some(ix),
+            _ => None,
+        };
+        let (scroll, reveal, layout) = (self.nav.scroll.clone(), self.nav.reveal.clone(), self.nav.layout.clone());
         container.on_children_prepainted(move |bounds, window, _| {
-            nav::reveal_child(&scroll, &reveal, bounds.get(ix).copied(), window)
+            layout.set(ItemLayout::measure(key, &bounds, scroll.offset().y));
+            if let Some(ix) = focused {
+                nav::reveal_child(&scroll, &reveal, bounds.get(ix).copied(), window);
+            }
         })
+    }
+
+    /// The rows of the library's items to draw in full: those on screen and
+    /// a screen's height either side. The rest are empty boxes of the same
+    /// height, so the page keeps its length and the focus its place. `None`
+    /// until a frame has been measured with `key`: then every item is drawn.
+    fn drawn_rows(&self, key: LayoutKey) -> Option<(Range<usize>, Pixels)> {
+        let layout = self.nav.layout.get().filter(|l| l.key == key)?;
+        let view = self.nav.scroll.bounds();
+        let top = layout.top + self.nav.scroll.offset().y;
+        let row_at = |y: Pixels| ((y - top).as_f32() / layout.pitch.as_f32()).floor().max(0.) as usize;
+        let margin = view.size.height;
+        Some((row_at(view.top() - margin)..row_at(view.bottom() + margin) + 1, layout.height))
     }
 
     fn render_grid(&self, games: &[&GameEntry], window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let columns = grid_columns(window);
         // Square art: as tall as the column is wide.
         let art = px(column_width(window, columns));
+        let key = (ViewMode::Grid, usize::from(columns), art);
+        let drawn = self.drawn_rows(key);
+        let add_tile = self.query.trim().is_empty();
+        // The add tile, when it's there, is the first item.
+        let stand_in = |item: usize| stand_in(&drawn, item / usize::from(columns));
         let grid = div()
             .grid()
             .grid_cols(columns)
             .gap(px(GRID_GAP))
-            .when(self.query.trim().is_empty(), |grid| grid.child(self.render_add_tile(art, cx)))
-            .children(games.iter().enumerate().map(|(i, g)| self.render_card(i, g, art, cx)));
-        self.reveal_focused(grid)
+            .when(add_tile, |grid| grid.child(self.render_add_tile(art, cx)))
+            .children(games.iter().enumerate().map(|(i, g)| match stand_in(i + usize::from(add_tile)) {
+                Some(empty) => empty.into_any_element(),
+                None => self.render_card(i, g, art, cx).into_any_element(),
+            }));
+        self.track_items(grid, key)
     }
 
     fn render_add_tile(&self, art: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
@@ -998,7 +1062,12 @@ impl RootView {
             .child(div().w(px(56.)).child("Files"))
             .child(div().w(px(64.)));
 
+        let key = (ViewMode::List, 1, Pixels::ZERO);
+        let drawn = self.drawn_rows(key);
         let rows = games.iter().enumerate().map(|(i, entry)| {
+            if let Some(empty) = stand_in(&drawn, i) {
+                return empty.into_any_element();
+            }
             let status = self.status_of(entry);
             let (title, tags) = entry.title_and_tags();
             let thumb_cover = status.cover_art();
@@ -1085,6 +1154,7 @@ impl RootView {
                 )
                 .when(focused, |row| row.child(nav::ring(px(0.), t.ring)))
                 .on_click(cx.listener(move |this, _, window, cx| details::open_details(this, &open_entry, window, cx)))
+                .into_any_element()
         });
 
         v_flex()
@@ -1094,7 +1164,39 @@ impl RootView {
             .border_color(t.border.opacity(0.7))
             .bg(theme::card_bg(cx))
             .child(head)
-            .child(self.reveal_focused(v_flex().children(rows)))
+            .child(self.track_items(v_flex().children(rows), key))
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::{stand_in, ItemLayout, ViewMode};
+    use gpui_kit::{point, size, Bounds, Pixels};
+
+    fn at(y: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(gpui_kit::px(0.), gpui_kit::px(y)), size(gpui_kit::px(100.), gpui_kit::px(height)))
+    }
+
+    #[test]
+    fn items_are_measured_from_their_first_two_rows() {
+        let key = (ViewMode::Grid, 2, gpui_kit::px(100.));
+        // A shorter add tile, then cards; scrolled 300px down.
+        let items = [at(-200., 80.), at(-200., 120.), at(-60., 120.)];
+        let layout = ItemLayout::measure(key, &items, gpui_kit::px(-300.)).unwrap();
+        assert_eq!(layout.top, gpui_kit::px(100.));
+        assert_eq!(layout.pitch, gpui_kit::px(140.));
+        assert_eq!(layout.height, gpui_kit::px(120.));
+        // One row says nothing about the next.
+        assert!(ItemLayout::measure(key, &items[..2], gpui_kit::px(0.)).is_none());
+    }
+
+    #[test]
+    fn only_rows_left_out_get_a_stand_in() {
+        let drawn = Some((3..6, gpui_kit::px(120.)));
+        assert!(stand_in(&drawn, 2).is_some());
+        assert!(stand_in(&drawn, 3).is_none());
+        assert!(stand_in(&drawn, 6).is_some());
+        assert!(stand_in(&None, 50).is_none());
+    }
+}
