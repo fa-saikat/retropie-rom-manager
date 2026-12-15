@@ -1,3 +1,25 @@
+retropie-rom-manager (2.6.0-1) unstable; urgency=low
+
+  * Emulators that need a BIOS file say so on the system page when it's
+    missing, with where it goes and another set-up emulator that runs
+    without it. Play explains instead of starting a game that would fail.
+    ROM Manager keeps its own list of the files each emulator needs.
+  * Add BIOS copies BIOS files from the same file browser as Add ROM. Files
+    are recognised by checksum, so a BIOS with the wrong name is copied
+    under the right one and into the right folder. Nothing is replaced
+    without asking. A new BIOS button lists the files the emulator uses,
+    found or missing, and can remove them.
+  * Adding a ROM shows its progress: the game, what's happening to it and
+    how much is done. Zips are extracted beside the ROM folder instead of
+    /tmp, so big games no longer fill a RAM-backed /tmp.
+  * The desktop file has an "Open in Big Picture" action, for launchers
+    and pinned dock icons.
+  * Systems with hundreds of games scroll and switch more smoothly: only
+    the games near the screen are drawn, and covers are no longer looked
+    up on disk on every frame.
+
+ -- FA Saikat <fahimabrar.saikat@gmail.com>  Wed, 16 Dec 2026 00:01:14 +0600
+
 retropie-rom-manager (2.5.1-1) unstable; urgency=low
 
   * Starting ROM Manager no longer shows the desktop or other windows

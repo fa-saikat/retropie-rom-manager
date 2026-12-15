@@ -50,6 +50,9 @@ pub struct Nav {
     pub(super) scroll: ScrollHandle,
     /// Scroll the focused card into view on the next paint.
     pub(super) reveal: Rc<Cell<bool>>,
+    /// Where the library's cards or rows were last drawn (see
+    /// `ItemLayout`).
+    pub(super) layout: Rc<Cell<Option<super::library::ItemLayout>>>,
 }
 
 impl Nav {
@@ -59,6 +62,7 @@ impl Nav {
             visible: false,
             scroll: ScrollHandle::new(),
             reveal: Rc::default(),
+            layout: Rc::default(),
         }
     }
 }
@@ -537,14 +541,14 @@ impl RootView {
                     self.focus_library(fullscreen);
                 }
                 SideItem::AddEmulator => self.open_emulators(window, cx),
-                SideItem::RomsFolder => self.open_folder(library::roms_root(), cx),
+                SideItem::RomsFolder => Self::open_folder(library::roms_root(), cx),
                 SideItem::About => details::open_about(self, window, cx),
                 SideItem::Theme => self.toggle_theme(window, cx),
                 SideItem::Quit => self.request_quit(window, cx),
             }
         } else if let Some(item) = self.focused_header(fullscreen) {
             match item {
-                HeaderItem::Folder => self.open_folder(self.system_folder(), cx),
+                HeaderItem::Folder => Self::open_folder(self.system_folder(), cx),
                 HeaderItem::Scrape => self.start_scrape(Vec::new(), window, cx),
                 HeaderItem::Bios => self.open_bios_list(window, cx),
                 HeaderItem::AddRom => self.pick_and_install(window, cx),
@@ -681,7 +685,7 @@ impl RootView {
     }
 
     /// The main window's key handlers, for its root element.
-    pub(super) fn nav_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
+    pub(super) fn nav_actions(root: Div, cx: &mut Context<Self>) -> Div {
         root.on_action(cx.listener(Self::nav_up))
             .on_action(cx.listener(Self::nav_down))
             .on_action(cx.listener(Self::nav_left))
@@ -704,7 +708,7 @@ impl RootView {
     }
 
     /// The search field, wrapped so its own keys reach `RootView`.
-    pub(super) fn search_keys(&self, field: impl IntoElement, cx: &mut Context<Self>) -> Div {
+    pub(super) fn search_keys(field: impl IntoElement, cx: &mut Context<Self>) -> Div {
         div()
             .key_context(SEARCH_CONTEXT)
             .on_action(cx.listener(Self::nav_search_leave))
@@ -828,7 +832,6 @@ pub(super) fn group(
         }
     };
     let vertical = {
-        let rows = rows.clone();
         move |down: bool, window: &mut Window, cx: &mut App| {
             let Some((r, c)) = find(&rows, window) else { return };
             let target = if down { rows.get(r + 1) } else { r.checked_sub(1).and_then(|r| rows.get(r)) };

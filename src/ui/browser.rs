@@ -4,7 +4,7 @@
 //! It opens full-window in fullscreen and as a dialog otherwise, and the
 //! Layout switch in both flips between them.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
@@ -97,8 +97,8 @@ pub struct Browser {
     dir: PathBuf,
     listing: Listing,
     error: Option<String>,
-    /// Picked files, kept while moving between folders.
-    selected: BTreeSet<PathBuf>,
+    /// Picked files and their sizes, kept while moving between folders.
+    selected: BTreeMap<PathBuf, u64>,
     show_all: bool,
     focus: Focus,
     mounting: bool,
@@ -120,7 +120,7 @@ impl Browser {
             dir,
             listing: Listing::default(),
             error: None,
-            selected: BTreeSet::new(),
+            selected: BTreeMap::new(),
             show_all: false,
             focus: Focus::Files(0),
             mounting: false,
@@ -184,14 +184,14 @@ impl Browser {
         crumbs
     }
 
-    fn toggle(&mut self, path: &Path) {
-        if !self.selected.remove(path) {
-            self.selected.insert(path.to_path_buf());
+    fn toggle(&mut self, entry: &Entry) {
+        if self.selected.remove(&entry.path).is_none() {
+            self.selected.insert(entry.path.clone(), entry.size);
         }
     }
 
     fn selected_size(&self) -> u64 {
-        self.selected.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum()
+        self.selected.values().sum()
     }
 
     fn summary(&self) -> String {
@@ -286,7 +286,7 @@ impl RootView {
 
     fn browser_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(browser) = self.browser.as_ref() else { return };
-        let paths: Vec<PathBuf> = browser.selected.iter().cloned().collect();
+        let paths: Vec<PathBuf> = browser.selected.keys().cloned().collect();
         let purpose = browser.purpose;
         if paths.is_empty() {
             return;
@@ -347,7 +347,7 @@ impl RootView {
         if entry.is_dir {
             browser.open_dir(entry.path);
         } else {
-            browser.toggle(&entry.path);
+            browser.toggle(&entry);
             browser.set_focus(Focus::Files(ix));
         }
         cx.notify();
@@ -701,7 +701,7 @@ fn file_rows(b: &Browser, m: Metrics, accent: Hsla, this: &WeakEntity<RootView>,
         .iter()
         .enumerate()
         .map(|(ix, entry)| {
-            let checked = b.selected.contains(&entry.path);
+            let checked = b.selected.contains_key(&entry.path);
             let focused = b.focus == Focus::Files(ix);
             file_row(ix, entry, b.system, checked, focused, m, accent, this, cx).into_any_element()
         })

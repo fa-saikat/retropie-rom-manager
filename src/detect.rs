@@ -376,14 +376,11 @@ fn detect_zip(path: &Path) -> Option<&'static str> {
     if !has_sheet {
         return None;
     }
-    let images: Vec<usize> = names
+    names
         .iter()
         .filter(|(_, n)| matches!(ext_lower(Path::new(n)).as_str(), ".bin" | ".img" | ".iso"))
         .map(|(i, _)| *i)
         .take(MAX_PROBES)
-        .collect();
-    images
-        .into_iter()
         .find_map(|i| read_entry(&mut archive, i).and_then(|head| sniff_disc(&head)))
 }
 

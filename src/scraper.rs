@@ -393,11 +393,35 @@ pub struct GameMeta {
     pub publisher: Option<String>,
     pub genre: Option<String>,
     pub players: Option<String>,
+    /// Whether `cover` and `screenshot` are on disk, checked once when the
+    /// gamelist is read (see `check_art`) rather than on every frame.
+    pub cover_on_disk: bool,
+    pub screenshot_on_disk: bool,
 }
 
 impl GameMeta {
     pub fn has_metadata(&self) -> bool {
         self.cover.is_some() || self.screenshot.is_some() || self.desc.is_some()
+    }
+
+    fn check_art(&mut self) {
+        self.cover_on_disk = self.cover.as_deref().is_some_and(Path::is_file);
+        self.screenshot_on_disk = self.screenshot.as_deref().is_some_and(Path::is_file);
+    }
+
+    /// The cover, if it's on disk.
+    pub fn cover_art(&self) -> Option<&Path> {
+        self.cover.as_deref().filter(|_| self.cover_on_disk)
+    }
+
+    /// The screenshot, if it's on disk.
+    pub fn screenshot_art(&self) -> Option<&Path> {
+        self.screenshot.as_deref().filter(|_| self.screenshot_on_disk)
+    }
+
+    /// What to show for the game: its cover, else its screenshot.
+    pub fn art(&self) -> Option<&Path> {
+        self.cover_art().or_else(|| self.screenshot_art())
     }
 
     fn media_files(&self) -> impl Iterator<Item = &PathBuf> {
@@ -415,6 +439,24 @@ pub enum ScrapeStatus<'a> {
     /// `skipped`) listed it but found no match.
     NoMatch,
     NotScraped,
+}
+
+impl<'a> ScrapeStatus<'a> {
+    /// The game's art (cover, else screenshot) if it was scraped and is on disk.
+    pub fn art(self) -> Option<&'a Path> {
+        match self {
+            ScrapeStatus::Scraped(m) => m.art(),
+            _ => None,
+        }
+    }
+
+    /// The game's cover alone, if it was scraped and is on disk.
+    pub fn cover_art(self) -> Option<&'a Path> {
+        match self {
+            ScrapeStatus::Scraped(m) => m.cover_art(),
+            _ => None,
+        }
+    }
 }
 
 pub fn status_for<'a>(entry: &GameEntry, gamelist: &'a HashMap<PathBuf, GameMeta>) -> ScrapeStatus<'a> {
@@ -475,7 +517,9 @@ pub fn read_gamelist(system: &SystemDef) -> HashMap<PathBuf, GameMeta> {
     let Some(path) = gamelist_path(system) else { return HashMap::new() };
     let Ok(text) = fs::read_to_string(&path) else { return HashMap::new() };
     let home = dirs::home_dir().unwrap_or_default();
-    parse_gamelist(&text, &library::roms_root().join(system.folder), &home)
+    let mut gamelist = parse_gamelist(&text, &library::roms_root().join(system.folder), &home);
+    gamelist.values_mut().for_each(GameMeta::check_art);
+    gamelist
 }
 
 fn resolve_path(raw: &str, rom_dir: &Path, home: &Path) -> PathBuf {
@@ -519,6 +563,7 @@ pub fn parse_gamelist(xml: &str, rom_dir: &Path, home: &Path) -> HashMap<PathBuf
                 publisher: text("publisher"),
                 genre: text("genre"),
                 players: text("players"),
+                ..Default::default()
             },
         );
     }
@@ -681,6 +726,24 @@ mod tests {
         assert_eq!(slots[0].state, MediaState::Saved(cover));
         assert_eq!(slots[1].state, MediaState::NotFound);
         assert_eq!(slots[3].state, MediaState::Disabled); // videos are off by default
+    }
+
+    #[test]
+    fn art_is_the_cover_else_the_screenshot_that_is_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (cover, shot) = (tmp.path().join("cover.png"), tmp.path().join("shot.png"));
+        fs::write(&shot, "png").unwrap();
+        let mut meta = GameMeta { cover: Some(cover.clone()), screenshot: Some(shot.clone()), ..Default::default() };
+        meta.check_art();
+        assert_eq!(meta.cover_art(), None);
+        assert_eq!(meta.art(), Some(shot.as_path()));
+
+        fs::write(&cover, "png").unwrap();
+        assert_eq!(meta.art(), Some(shot.as_path()), "only checked when the gamelist is read");
+        meta.check_art();
+        assert_eq!(meta.art(), Some(cover.as_path()));
+        assert_eq!(ScrapeStatus::Scraped(&meta).cover_art(), Some(cover.as_path()));
+        assert_eq!(ScrapeStatus::NoMatch.art(), None);
     }
 
     #[test]

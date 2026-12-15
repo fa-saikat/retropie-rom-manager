@@ -96,7 +96,7 @@ impl RootView {
         let installed = SYSTEMS.iter().filter(|s| self.runnable.contains(s.id)).count();
 
         let (muted, radius, ring) = (cx.theme().muted_foreground, cx.theme().radius, cx.theme().ring);
-        let search = self.search_keys(
+        let search = Self::search_keys(
             nav::ringed(
                 Input::new(&self.emu_search)
                     .w(px(240.))
@@ -147,8 +147,8 @@ impl RootView {
             );
 
         // Maker filter chips: All, then each maker with its count.
-        let makers: Vec<Option<&'static str>> = std::iter::once(None).chain(MAKERS.iter().copied().map(Some)).collect();
-        let filters = h_flex().flex_wrap().gap_2().children(makers.into_iter().enumerate().map(|(i, maker)| {
+        let makers = std::iter::once(None).chain(MAKERS.iter().copied().map(Some));
+        let filters = h_flex().flex_wrap().gap_2().children(makers.enumerate().map(|(i, maker)| {
             let selected = self.maker_filter == maker;
             let focused = focused_header == Some(HeaderItem::Maker(maker));
             let count = match maker {

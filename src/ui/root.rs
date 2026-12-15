@@ -186,6 +186,9 @@ pub struct RootView {
     pub(super) nav: super::nav::Nav,
     /// BIOS files the selected system's emulator is missing (#74).
     pub(super) bios: Option<bios::Report>,
+    /// Whether any of the selected system's games is a CD image, which
+    /// some emulators need a BIOS for. Worked out when the games are read.
+    cd_games: bool,
     /// Games across every listed system that belong somewhere else.
     /// Filled in the background.
     pub(super) misplaced: Vec<Misplaced>,
@@ -255,6 +258,7 @@ impl RootView {
             browser_focus: cx.focus_handle(),
             nav: super::nav::Nav::new(),
             bios: None,
+            cd_games: false,
             misplaced: Vec::new(),
             detect_cache: Arc::default(),
             audit_generation: 0,
@@ -360,6 +364,7 @@ impl RootView {
             .find(|(s, _)| s.id == self.selected.id)
             .map(|(_, games)| games.clone())
             .unwrap_or_default();
+        self.cd_games = self.games.iter().any(|g| g.files.iter().any(|f| bios::is_cd_game(f)));
         self.gamelist = scraper::read_gamelist(self.selected);
         self.settings = scraper::load_settings();
         self.skyscraper_installed = scraper::skyscraper_binary().is_some();
@@ -406,8 +411,7 @@ impl RootView {
     /// Look again for the BIOS files the selected system's emulator needs.
     /// True when what the notice says changed.
     pub(super) fn check_bios(&mut self) -> bool {
-        let cd_games = self.games.iter().any(|g| g.files.iter().any(|f| bios::is_cd_game(f)));
-        let report = self.bios_report(cd_games);
+        let report = self.bios_report(self.cd_games);
         let shown = |r: &Option<bios::Report>| r.as_ref().map(|r| (r.worst(), r.advice.clone()));
         let changed = shown(&report) != shown(&self.bios);
         self.bios = report;
@@ -550,7 +554,7 @@ impl RootView {
 
     /// Folder buttons open the desktop's file manager. In fullscreen it
     /// would open behind the app, so they're hidden there (#41).
-    pub(super) fn open_folder(&self, folder: PathBuf, cx: &mut App) {
+    pub(super) fn open_folder(folder: PathBuf, cx: &mut App) {
         let _ = std::fs::create_dir_all(&folder);
         cx.open_with_system(&folder);
     }
@@ -1196,7 +1200,7 @@ impl Render for RootView {
             .on_action(cx.listener(Self::focus_search))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.hide_ring(cx)));
         let osk = self.render_osk(window, cx);
-        self.nav_actions(root, cx)
+        Self::nav_actions(root, cx)
             .relative()
             .size_full()
             .flex()
