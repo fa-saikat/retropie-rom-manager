@@ -13,6 +13,9 @@ gpui-kit = "0.7.1"
 # Native file picker (XDG portal on Wayland, GTK on X11).
 rfd = "0.15"
 zip = "2"
+# Recognises BIOS files by checksum (see add_bios.rs). Already built for
+# another dependency, so it adds no new code.
+md-5 = "0.10"
 tempfile = "3"
 dirs = "5"
 anyhow = "1"

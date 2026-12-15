@@ -5815,6 +5815,7 @@ dependencies = [
  "gpui-pre-linux",
  "image",
  "log",
+ "md-5",
  "rfd",
  "roxmltree 0.20.0",
  "tempfile",

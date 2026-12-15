@@ -24,14 +24,14 @@ use super::shape;
 use super::sidebar::system_glyph;
 use crate::covers;
 use crate::detect;
-use crate::library::{self, GameEntry};
+use crate::library::{self, file_name, GameEntry};
 use crate::scraper::{self, GameMeta, MediaState, ScrapeStatus};
 use crate::systems::SystemDef;
 
 // GPUI Kit's dialog width and padding are fixed pixels. Restating them in
 // our scaled `px` makes dialogs grow with the rest of the UI.
-const DIALOG_WIDTH: f32 = 448.;
-const DIALOG_PADDING: f32 = 16.;
+pub(super) const DIALOG_WIDTH: f32 = 448.;
+pub(super) const DIALOG_PADDING: f32 = 16.;
 
 /// Owned copy of everything the sheet shows.
 #[derive(Clone)]
@@ -528,26 +528,28 @@ fn render_footer(s: &Snapshot, keys: &SheetKeys, this: WeakEntity<RootView>, win
 
 /// Our own dialog footer: the buttons in order, each focusable, so the
 /// arrow keys move between them and Enter presses the one with focus.
-fn dialog_footer(buttons: Vec<(FocusHandle, AnyElement)>) -> Div {
+/// `above` is where Up goes, for a dialog with buttons above its footer.
+pub(super) fn dialog_footer(buttons: Vec<(FocusHandle, AnyElement)>, above: Option<FocusHandle>) -> Div {
     let order = buttons.iter().map(|(h, _)| h.clone()).collect();
-    nav::group(h_flex().w_full().gap_2().justify_end(), vec![order], None)
+    let above = above.map(|h| Rc::new(move |window: &mut Window, cx: &mut App| window.focus(&h, cx)) as nav::Handler);
+    nav::group(h_flex().w_full().gap_2().justify_end(), vec![order], above)
         .children(buttons.into_iter().map(|(_, button)| button))
 }
 
 /// Cancel and a confirm button, with Cancel focused when the dialog opens.
-struct Confirm {
+pub(super) struct Confirm {
     cancel: FocusHandle,
     ok: FocusHandle,
 }
 
 impl Confirm {
-    fn open(window: &mut Window, cx: &mut App) -> Self {
+    pub(super) fn open(window: &mut Window, cx: &mut App) -> Self {
         let keys = Self { cancel: cx.focus_handle(), ok: cx.focus_handle() };
         nav::focus_when_open(keys.cancel.clone(), window);
         keys
     }
 
-    fn footer(
+    pub(super) fn footer(
         &self,
         cancel_label: &'static str,
         ok: Button,
@@ -577,7 +579,7 @@ impl Confirm {
                 )
                 .into_any_element(),
             ),
-        ])
+        ], None)
     }
 }
 
@@ -633,22 +635,11 @@ pub(super) fn confirm_delete_dialog(
     });
 }
 
-fn file_name(path: &std::path::Path) -> String {
-    path.file_name().unwrap_or_default().to_string_lossy().to_string()
-}
-
 /// One "thing → system" line, shared by the wrong-system dialogs. `adds`
 /// marks a system that isn't in the sidebar yet.
 fn destination_row(label: String, to: &'static SystemDef, adds: bool, cx: &App) -> Div {
     let t = cx.theme();
-    h_flex()
-        .gap_2()
-        .px_2p5()
-        .py_1p5()
-        .border_b_1()
-        .border_color(t.border)
-        .text_xs()
-        .child(div().flex_1().min_w_0().truncate().font_family(t.mono_font_family.clone()).child(label))
+    list_row(label, cx)
         .child(Icon::new(IconName::ArrowRight).xsmall().text_color(t.muted_foreground))
         .child(
             h_flex()
@@ -661,18 +652,39 @@ fn destination_row(label: String, to: &'static SystemDef, adds: bool, cx: &App) 
         .when(adds, |row| row.child(shape::small_tag(Tag::info()).child("new")))
 }
 
+/// One row of a `destination_list`: a file name, truncated, for callers to
+/// add to on the right.
+pub(super) fn list_row(label: impl Into<SharedString>, cx: &App) -> Div {
+    let t = cx.theme();
+    h_flex()
+        .gap_2()
+        .px_2p5()
+        .py_1p5()
+        .border_b_1()
+        .border_color(t.border)
+        .text_xs()
+        .child(div().flex_1().min_w_0().truncate().font_family(t.mono_font_family.clone()).child(label.into()))
+}
+
+/// "a", "a and b", "a, b and c".
+pub(super) fn and_list<S: AsRef<str>>(names: &[S]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.as_ref().to_string(),
+        [rest @ .., last] => {
+            let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
+            format!("{} and {}", rest.join(", "), last.as_ref())
+        }
+    }
+}
+
 /// "Game Boy and SNES will be added to your list." for systems not listed.
 fn added_note(new: &[&'static SystemDef]) -> Option<String> {
     let names: Vec<&str> = new.iter().map(|s| s.display_name).collect();
-    let list = match names.as_slice() {
-        [] => return None,
-        [one] => one.to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    Some(format!(" {list} will be added to your list."))
+    (!names.is_empty()).then(|| format!(" {} will be added to your list.", and_list(&names)))
 }
 
-fn destination_list(rows: impl IntoIterator<Item = Div>, cx: &App) -> Div {
+pub(super) fn destination_list(rows: impl IntoIterator<Item = Div>, cx: &App) -> Div {
     let t = cx.theme();
     v_flex()
         .max_h(px(180.))
@@ -953,7 +965,7 @@ pub(super) fn confirm_quit(view: &RootView, window: &mut Window, cx: &mut Contex
                     )
                     .into_any_element(),
                 ),
-            ]))
+            ], None))
     });
 }
 
@@ -1040,7 +1052,7 @@ pub(super) fn open_about(view: &mut RootView, window: &mut Window, cx: &mut Cont
                 close.clone(),
                 focus_button("about-close", &close, Button::new("about-close-button").label("Close"), true, |window, cx| window.close_dialog(cx), window, cx)
                     .into_any_element(),
-            )]))
+            )], None))
     });
 }
 

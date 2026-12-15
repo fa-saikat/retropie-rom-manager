@@ -1,5 +1,6 @@
-//! The built-in file browser for Add ROM. One state, two layouts: a dialog
-//! for the mouse, and a full-window view for the keyboard and a gamepad.
+//! The built-in file browser for Add ROM and Add BIOS. One state, two
+//! layouts: a dialog for the mouse, and a full-window view for the
+//! keyboard and a gamepad.
 //! It opens full-window in fullscreen and as a dialog otherwise, and the
 //! Layout switch in both flips between them.
 
@@ -35,6 +36,49 @@ pub enum Layout {
     Full,
 }
 
+/// What the picked files are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Roms,
+    /// BIOS files for the system's emulators (#75).
+    Bios,
+}
+
+impl Purpose {
+    /// Extensions the browser shows without Show all files.
+    pub(super) fn extensions(self, system: &SystemDef) -> Vec<&'static str> {
+        match self {
+            Purpose::Roms => system.extensions.to_vec(),
+            Purpose::Bios => crate::add_bios::extensions(system.id),
+        }
+    }
+
+    fn title(self, system: &SystemDef) -> String {
+        match self {
+            Purpose::Roms => format!("Add ROMs to {}", system.display_name),
+            Purpose::Bios => format!("Add BIOS for {}", system.display_name),
+        }
+    }
+
+    /// What the files are, for "No … files here" and the system picker's filter.
+    pub(super) fn noun(self, system: &SystemDef) -> &'static str {
+        match self {
+            Purpose::Roms => system.display_name,
+            Purpose::Bios => "BIOS",
+        }
+    }
+}
+
+impl RootView {
+    /// Hand files picked in either browser to Add ROM or Add BIOS.
+    pub(super) fn add_picked(&mut self, purpose: Purpose, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        match purpose {
+            Purpose::Roms => self.install_paths(paths, window, cx),
+            Purpose::Bios => self.add_bios(paths, window, cx),
+        }
+    }
+}
+
 /// Where the keyboard is, in the full-window layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -45,6 +89,8 @@ enum Focus {
 
 pub struct Browser {
     system: &'static SystemDef,
+    purpose: Purpose,
+    extensions: Vec<&'static str>,
     pub(super) layout: Layout,
     places: Vec<Place>,
     place: usize,
@@ -60,12 +106,14 @@ pub struct Browser {
 }
 
 impl Browser {
-    fn new(system: &'static SystemDef, layout: Layout) -> Self {
+    fn new(system: &'static SystemDef, purpose: Purpose, layout: Layout) -> Self {
         let places = browse::places();
         let place = places.iter().position(|p| p.name == "Downloads").unwrap_or(0);
         let dir = places.get(place).and_then(Place::root).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"));
         let mut browser = Self {
             system,
+            purpose,
+            extensions: purpose.extensions(system),
             layout,
             places,
             place,
@@ -83,7 +131,7 @@ impl Browser {
     }
 
     fn refresh(&mut self) {
-        match browse::list(&self.dir, self.system.extensions, self.show_all) {
+        match browse::list(&self.dir, &self.extensions, self.show_all) {
             Ok(listing) => {
                 self.listing = listing;
                 self.error = None;
@@ -184,15 +232,21 @@ impl Browser {
 }
 
 impl RootView {
-    /// Add ROM: opens in the full-window layout when the window is
-    /// fullscreen, as a dialog otherwise.
-    pub(super) fn open_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Add ROM or Add BIOS: opens in the full-window layout when the
+    /// window is fullscreen, as a dialog otherwise.
+    pub(super) fn open_browser(&mut self, purpose: Purpose, window: &mut Window, cx: &mut Context<Self>) {
         let layout = if window.is_fullscreen() { Layout::Full } else { Layout::Dialog };
-        self.open_browser_in(layout, window, cx);
+        self.open_browser_in(purpose, layout, window, cx);
     }
 
-    pub(super) fn open_browser_in(&mut self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
-        self.browser = Some(Browser::new(self.selected, layout));
+    pub(super) fn open_browser_in(
+        &mut self,
+        purpose: Purpose,
+        layout: Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.browser = Some(Browser::new(self.selected, purpose, layout));
         self.show_browser(window, cx);
     }
 
@@ -233,16 +287,18 @@ impl RootView {
     fn browser_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(browser) = self.browser.as_ref() else { return };
         let paths: Vec<PathBuf> = browser.selected.iter().cloned().collect();
+        let purpose = browser.purpose;
         if paths.is_empty() {
             return;
         }
         self.close_browser(window, cx);
-        self.install_paths(paths, window, cx);
+        self.add_picked(purpose, paths, window, cx);
     }
 
     fn browser_use_native(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(purpose) = self.browser.as_ref().map(|b| b.purpose) else { return };
         self.close_browser(window, cx);
-        self.pick_native(window, cx);
+        self.pick_native(purpose, window, cx);
     }
 
     fn browser_open_place(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -402,7 +458,7 @@ impl RootView {
                 h_flex()
                     .gap(px(14.))
                     .child(super::sidebar::system_tile(b.system, px(44.), px(22.), shape::md()))
-                    .child(div().flex_1().text_2xl().font_semibold().child(format!("Add ROMs to {}", b.system.display_name)))
+                    .child(div().flex_1().text_2xl().font_semibold().child(b.purpose.title(b.system)))
                     .child(layout_switch(b.layout, &this)),
             )
             .child(crumbs(b, Metrics::FULL, &this, cx));
@@ -637,7 +693,7 @@ fn file_rows(b: &Browser, m: Metrics, accent: Hsla, this: &WeakEntity<RootView>,
         let detail = (b.listing.hidden > 0).then(|| {
             format!("{} other files are here. Turn on Show all files to see them.", b.listing.hidden)
         });
-        return vec![message(format!("No {} files here", b.system.display_name), detail)];
+        return vec![message(format!("No {} files here", b.purpose.noun(b.system)), detail)];
     }
     let mut rows: Vec<AnyElement> = b
         .listing
@@ -808,7 +864,7 @@ fn open_dialog(window: &mut Window, cx: &mut Context<RootView>) {
                     .w_full()
                     .gap(px(12.))
                     .pr(px(24.))
-                    .child(div().flex_1().child(format!("Add ROMs to {}", b.system.display_name)))
+                    .child(div().flex_1().child(b.purpose.title(b.system)))
                     .child(layout_switch(b.layout, &this)),
             )
             .child(dialog_keys(
