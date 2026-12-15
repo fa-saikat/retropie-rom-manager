@@ -102,6 +102,11 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+/// The last part of `path`, as text: `scph5501.bin`.
+pub fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().to_string()
+}
+
 pub fn ext_lower(path: &Path) -> String {
     path.extension()
         .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))

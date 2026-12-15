@@ -42,7 +42,7 @@ fn stars(rating: f32) -> usize {
     (rating * 5.0).round().clamp(0.0, 5.0) as usize
 }
 
-fn plural(n: usize, word: &str) -> String {
+pub(super) fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
@@ -97,6 +97,8 @@ pub(super) enum NoticeAction {
     MoveAll,
     InstallSkyscraper,
     ScrapeMissing,
+    /// The BIOS notice's Add BIOS (#75).
+    AddBios,
 }
 
 /// First genre only — ScreenScraper often sends "Shooter / Run and gun".
@@ -233,6 +235,17 @@ impl RootView {
                                     .tooltip("Fetch box art & metadata for every game")
                                     .on_click(cx.listener(|this, _, window, cx| this.start_scrape(Vec::new(), window, cx))),
                             ))
+                            .when(self.bios.is_some(), |buttons| {
+                                buttons.child(ring(
+                                    HeaderItem::Bios,
+                                    Button::new("bios-list")
+                                        .outline()
+                                        .icon(Icon::new(IconName::Cpu))
+                                        .label("BIOS")
+                                        .tooltip("The BIOS files this system's emulator uses")
+                                        .on_click(cx.listener(|this, _, window, cx| this.open_bios_list(window, cx))),
+                                ))
+                            })
                             .child(ring(
                                 HeaderItem::AddRom,
                                 Button::new("add-rom")
@@ -378,16 +391,26 @@ impl RootView {
 
     /// The emulator runs without its BIOS but runs more games with it: said
     /// only when there's nothing more pressing (#74).
-    fn render_bios_recommendation(&self, cx: &App) -> Option<AnyElement> {
-        let report = self.bios.as_ref().filter(|r| r.worst() == Some(Need::Recommended))?;
+    fn render_bios_recommendation(&self, action: Option<AnyElement>, cx: &App) -> Option<AnyElement> {
+        let report = self.bios.as_ref().filter(|_| self.bios_recommended())?;
         Some(Self::notice_row(
             theme::accent(self.selected.accent),
             Icon::new(IconName::Info),
             format!("{} runs more games with its BIOS", self.selected.display_name),
             format!("{} is using its built-in replacement. {}", report.emulator.name, report.advice),
-            None,
+            action,
             cx,
         ))
+    }
+
+    /// Add BIOS, on the BIOS notices.
+    fn add_bios_button() -> Button {
+        Button::new("add-bios").primary().small().icon(Icon::new(IconName::Plus)).label("Add BIOS")
+    }
+
+    /// The recommendation notice is showing (and so its Add BIOS).
+    fn bios_recommended(&self) -> bool {
+        self.bios.as_ref().is_some_and(|r| r.worst() == Some(Need::Recommended))
     }
 
     /// The notice's button, if the notice showing has one. Follows the same
@@ -402,13 +425,16 @@ impl RootView {
             _ => return Some(NoticeAction::MoveAll),
         }
         if self.bios_blocks() {
-            return None;
+            return Some(NoticeAction::AddBios);
         }
         if !self.skyscraper_installed {
             return self.can_install_skyscraper.then_some(NoticeAction::InstallSkyscraper);
         }
-        if self.es_running || self.scrape.is_some() || self.unscraped_games().is_empty() {
+        if self.es_running {
             return None;
+        }
+        if self.scrape.is_some() || self.unscraped_games().is_empty() {
+            return self.bios_recommended().then_some(NoticeAction::AddBios);
         }
         Some(NoticeAction::ScrapeMissing)
     }
@@ -419,6 +445,7 @@ impl RootView {
             Some(NoticeAction::MoveAll) => details::confirm_move_misplaced(self, window, cx),
             Some(NoticeAction::InstallSkyscraper) => details::confirm_install_skyscraper(window, cx),
             Some(NoticeAction::ScrapeMissing) => self.scrape_unscraped(window, cx),
+            Some(NoticeAction::AddBios) => self.pick_bios(window, cx),
             None => {}
         }
     }
@@ -524,7 +551,7 @@ impl RootView {
                 Icon::new(IconName::TriangleAlert),
                 format!("{} needs a BIOS file to play {games}", self.selected.display_name),
                 report.advice.clone(),
-                None,
+                ring(Self::add_bios_button().on_click(run())),
                 cx,
             ));
         }
@@ -570,7 +597,7 @@ impl RootView {
         }
         let missing = self.unscraped_games().len();
         if missing == 0 || self.scrape.is_some() {
-            return self.render_bios_recommendation(cx);
+            return self.render_bios_recommendation(ring(Self::add_bios_button().on_click(run())), cx);
         }
         Some(Self::notice_row(
             theme::accent(self.selected.accent),

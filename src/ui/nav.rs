@@ -86,6 +86,8 @@ impl PartialEq for SideItem {
 pub enum HeaderItem {
     Folder,
     Scrape,
+    /// The BIOS list, for systems whose emulator uses BIOS files (#75).
+    Bios,
     AddRom,
     /// The button on the notice under the header, when it has one.
     Notice,
@@ -203,6 +205,9 @@ impl RootView {
         }
         if self.skyscraper_installed && !self.games.is_empty() {
             title.push(HeaderItem::Scrape);
+        }
+        if self.bios.is_some() {
+            title.push(HeaderItem::Bios);
         }
         title.push(HeaderItem::AddRom);
         let mut rows = vec![title];
@@ -541,6 +546,7 @@ impl RootView {
             match item {
                 HeaderItem::Folder => self.open_folder(self.system_folder(), cx),
                 HeaderItem::Scrape => self.start_scrape(Vec::new(), window, cx),
+                HeaderItem::Bios => self.open_bios_list(window, cx),
                 HeaderItem::AddRom => self.pick_and_install(window, cx),
                 HeaderItem::Notice => self.run_notice_action(window, cx),
                 // No keyboard is expected in fullscreen: type on screen (#56).

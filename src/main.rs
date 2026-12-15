@@ -1,4 +1,5 @@
 mod assets;
+mod add_bios;
 mod bios;
 mod browse;
 mod cli;

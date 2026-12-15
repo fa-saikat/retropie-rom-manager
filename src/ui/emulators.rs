@@ -14,7 +14,7 @@ use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon, Sizable, StyledExt}
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::library::{column_width, columns_for, GRID_GAP};
+use super::library::{column_width, columns_for, plural, GRID_GAP};
 use super::nav::{self, HeaderItem, LibItem};
 use super::root::RootView;
 use super::scale::px;
@@ -36,10 +36,6 @@ pub(super) struct Group {
     pub heading: String,
     pub systems: Vec<&'static SystemDef>,
     pub hot: bool,
-}
-
-fn plural(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
 impl RootView {

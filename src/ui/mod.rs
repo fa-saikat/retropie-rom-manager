@@ -1,4 +1,5 @@
 mod bigpicture;
+mod bios;
 mod browser;
 mod details;
 mod emulators;

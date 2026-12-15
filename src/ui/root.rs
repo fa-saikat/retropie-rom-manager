@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::browser::Purpose;
 use crate::{cli, config};
 use crate::bios;
 use crate::detect;
@@ -290,9 +291,10 @@ impl RootView {
     /// screenshots don't need clicking around.
     /// `ROM_MANAGER_VIEW=list`,
     /// `ROM_MANAGER_OPEN=<card index>` (details sheet),
-    /// `ROM_MANAGER_DIALOG=delete|about|quit|add-rom|add-rom-full|install-skyscraper|add-system|remove-system|move`,
+    /// `ROM_MANAGER_DIALOG=delete|about|quit|add-rom|add-rom-full|add-bios|bios-list|install-skyscraper|add-system|remove-system|move`,
     /// `ROM_MANAGER_RUN=install-skyscraper|scrape` (start it right away),
-    /// `ROM_MANAGER_INSTALL=<file>` (as if it were dropped on the window).
+    /// `ROM_MANAGER_INSTALL=<file>` (as if it were dropped on the window),
+    /// `ROM_MANAGER_ADD_BIOS=<file>[:<file>…]` (as if picked in Add BIOS).
     #[cfg(debug_assertions)]
     fn debug_startup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let var = |name| std::env::var(name).ok();
@@ -309,8 +311,10 @@ impl RootView {
         match var("ROM_MANAGER_DIALOG").as_deref() {
             Some("about") => super::details::open_about(self, window, cx),
             Some("quit") => self.request_quit(window, cx),
-            Some("add-rom") => self.open_browser(window, cx),
-            Some("add-rom-full") => self.open_browser_in(super::browser::Layout::Full, window, cx),
+            Some("add-rom") => self.open_browser(Purpose::Roms, window, cx),
+            Some("add-rom-full") => self.open_browser_in(Purpose::Roms, super::browser::Layout::Full, window, cx),
+            Some("add-bios") => self.open_browser(Purpose::Bios, window, cx),
+            Some("bios-list") => self.open_bios_list(window, cx),
             Some("install-skyscraper") => super::details::confirm_install_skyscraper(window, cx),
             Some("add-system") => self.open_emulators(window, cx),
             Some("remove-system") => super::details::confirm_remove_system(self.selected, window, cx),
@@ -324,6 +328,9 @@ impl RootView {
         }
         if let Some(path) = var("ROM_MANAGER_INSTALL") {
             self.install_paths(vec![PathBuf::from(path)], window, cx);
+        }
+        if let Some(paths) = var("ROM_MANAGER_ADD_BIOS") {
+            self.add_bios(std::env::split_paths(&paths).collect(), window, cx);
         }
         cx.notify();
     }
@@ -398,7 +405,7 @@ impl RootView {
 
     /// Look again for the BIOS files the selected system's emulator needs.
     /// True when what the notice says changed.
-    fn check_bios(&mut self) -> bool {
+    pub(super) fn check_bios(&mut self) -> bool {
         let cd_games = self.games.iter().any(|g| g.files.iter().any(|f| bios::is_cd_game(f)));
         let report = self.bios_report(cd_games);
         let shown = |r: &Option<bios::Report>| r.as_ref().map(|r| (r.worst(), r.advice.clone()));
@@ -556,31 +563,31 @@ impl RootView {
     // Install
     // -----------------------------------------------------------------------
 
-    /// Native "Add ROM" file picker off the UI thread, then install.
     /// Add ROM: the built-in file browser.
     pub(super) fn pick_and_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_browser(window, cx);
+        self.open_browser(Purpose::Roms, window, cx);
     }
 
     /// The desktop's own file chooser, offered from the browser.
-    pub(super) fn pick_native(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_native(&mut self, purpose: Purpose, window: &mut Window, cx: &mut Context<Self>) {
         let system = self.selected;
         let extensions: Vec<String> =
-            system.extensions.iter().map(|e| e.trim_start_matches('.').to_string()).collect();
+            purpose.extensions(system).iter().map(|e| e.trim_start_matches('.').to_string()).collect();
 
         cx.spawn_in(window, async move |this, cx| {
             let picked: Option<Vec<PathBuf>> = cx
                 .background_spawn(async move {
                     let ext_refs: Vec<&str> = extensions.iter().map(String::as_str).collect();
+                    let noun = purpose.noun(system);
                     rfd::FileDialog::new()
-                        .set_title("Select ROM files")
-                        .add_filter(system.display_name, &ext_refs)
+                        .set_title(format!("Select {noun} files"))
+                        .add_filter(noun, &ext_refs)
                         .add_filter("All files", &["*"])
                         .pick_files()
                 })
                 .await;
             let Some(paths) = picked.filter(|p| !p.is_empty()) else { return };
-            this.update_in(cx, |this, window, cx| this.install_paths(paths, window, cx)).ok();
+            this.update_in(cx, |this, window, cx| this.add_picked(purpose, paths, window, cx)).ok();
         })
         .detach();
     }

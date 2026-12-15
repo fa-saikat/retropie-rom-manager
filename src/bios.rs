@@ -40,6 +40,17 @@ pub enum Place {
     RomDir,
 }
 
+impl Place {
+    /// The folder, for messages: `~/RetroPie/BIOS/fbneo`.
+    pub fn describe(self, bios_dir: &Path) -> String {
+        match self {
+            Place::BiosDir => tilde(bios_dir),
+            Place::BiosSubdir(sub) => tilde(&bios_dir.join(sub)),
+            Place::RomDir => "the ROM folder, next to the games".to_string(),
+        }
+    }
+}
+
 /// The BIOS folder alone, where most files go.
 const BIOS_DIR: &[Place] = &[Place::BiosDir];
 
@@ -59,7 +70,6 @@ pub struct BiosFile {
     /// Which region's games it's for, if it matters.
     pub region: Option<&'static str>,
     /// Known-good MD5 sums, lowercase. Empty when versions vary.
-    #[allow(dead_code)] // Add BIOS matches files by these (#75).
     pub md5: &'static [&'static str],
 }
 
@@ -91,9 +101,21 @@ impl Emulator {
     /// Runs `system`'s games with nothing added: it's in the table for
     /// that system, and nothing it needs there is required.
     fn runs_without_bios(&self, system: &str) -> bool {
-        let mut needs = self.needs.iter().filter(|r| r.systems.contains(&system)).peekable();
+        let mut needs = self.needs_for(system).peekable();
         needs.peek().is_some() && needs.all(|r| r.need != Need::Required)
     }
+
+    /// What it needs for `system`'s games.
+    pub fn needs_for<'a>(&self, system: &'a str) -> impl Iterator<Item = &'static Requirement> + 'a {
+        let needs: &'static [Requirement] = self.needs;
+        needs.iter().filter(move |r| r.systems.contains(&system))
+    }
+}
+
+/// Where `file` is, in the first of `requirement`'s places that has it.
+/// The notice and the BIOS list both decide "it's there" by this.
+pub fn locate(requirement: &Requirement, file: &BiosFile, folders: &Folders) -> Option<PathBuf> {
+    requirement.places.iter().map(|p| folders.path(*p, file)).find(|p| p.is_file())
 }
 
 const fn file(path: &'static str, region: Option<&'static str>, md5: &'static [&'static str]) -> BiosFile {
@@ -247,8 +269,18 @@ pub const EMULATORS: &[Emulator] = &[
     emu("atari800", "Atari800", &[ATARI5200_BIOS]),
 ];
 
-fn emulator(core: &str) -> Option<&'static Emulator> {
+pub fn emulator(core: &str) -> Option<&'static Emulator> {
     EMULATORS.iter().find(|e| e.core == core)
+}
+
+/// Everything any emulator in the table needs for `system`, `core`'s
+/// requirements first: what Add BIOS matches picked files against.
+pub fn requirements_for(system: &str, core: Option<&str>) -> Vec<&'static Requirement> {
+    core.and_then(emulator)
+        .into_iter()
+        .chain(EMULATORS)
+        .flat_map(|e| e.needs_for(system))
+        .collect()
 }
 
 /// Extensions of CD images, for `When::CdGames`.
@@ -266,7 +298,7 @@ pub struct Folders<'a> {
 }
 
 impl Folders<'_> {
-    fn path(&self, place: Place, file: &BiosFile) -> PathBuf {
+    pub fn path(&self, place: Place, file: &BiosFile) -> PathBuf {
         match place {
             Place::BiosDir => self.bios.join(file.path),
             Place::BiosSubdir(sub) => self.bios.join(sub).join(file.path),
@@ -309,15 +341,14 @@ impl Report {
 /// Check `core`'s files for `system`. `cd_games` says whether the games in
 /// question include CD images, for requirements that only CD games have.
 /// `others` are the cores of the system's other emulators, for suggesting
-/// one that needs nothing added. None when the core isn't in the table.
+/// one that needs nothing added. None when the core isn't in the table or
+/// uses no BIOS for this system.
 pub fn check(system: &SystemDef, core: &str, others: &[String], folders: &Folders, cd_games: bool) -> Option<Report> {
-    let emulator = emulator(core)?;
+    let emulator = emulator(core).filter(|e| e.needs_for(system.id).next().is_some())?;
     let mut missing: Vec<&'static Requirement> = emulator
-        .needs
-        .iter()
-        .filter(|r| r.systems.contains(&system.id))
+        .needs_for(system.id)
         .filter(|r| r.when == When::Always || cd_games)
-        .filter(|r| !r.one_of.iter().any(|f| r.places.iter().any(|p| folders.path(*p, f).is_file())))
+        .filter(|r| !r.one_of.iter().any(|f| locate(r, f, folders).is_some()))
         .collect();
     missing.sort_by_key(|r| r.need as u8);
     let mut report = Report { emulator, missing, cd_games, advice: String::new() };
@@ -335,7 +366,7 @@ pub fn check(system: &SystemDef, core: &str, others: &[String], folders: &Folder
 }
 
 /// `path` with the home folder written as `~`.
-fn tilde(path: &Path) -> String {
+pub fn tilde(path: &Path) -> String {
     match dirs::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
@@ -356,15 +387,7 @@ fn describe(requirement: &Requirement, bios_dir: &Path) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let any = if requirement.one_of.len() > 1 { " Any one of them is enough." } else { "" };
-    let places: Vec<String> = requirement
-        .places
-        .iter()
-        .map(|place| match place {
-            Place::BiosDir => tilde(bios_dir),
-            Place::BiosSubdir(sub) => tilde(&bios_dir.join(sub)),
-            Place::RomDir => "the ROM folder, next to the games".to_string(),
-        })
-        .collect();
+    let places: Vec<String> = requirement.places.iter().map(|place| place.describe(bios_dir)).collect();
     let places = match places.as_slice() {
         [] => String::new(),
         [one] => one.clone(),
@@ -472,10 +495,10 @@ mod tests {
         let f = Folders { bios: &bios, roms: &roms };
         // Genesis Plus GX needs a BIOS for Sega CD, nothing for Mega Drive.
         assert!(check(system("segacd"), "genesis_plus_gx", &[], &f, false).unwrap().blocks());
-        assert!(check(system("megadrive"), "genesis_plus_gx", &[], &f, false).unwrap().missing.is_empty());
+        assert!(check(system("megadrive"), "genesis_plus_gx", &[], &f, false).is_none());
         // Nestopia needs one only for Famicom Disk System games.
         assert!(check(system("fds"), "nestopia", &[], &f, false).unwrap().blocks());
-        assert!(check(system("nes"), "nestopia", &[], &f, false).unwrap().missing.is_empty());
+        assert!(check(system("nes"), "nestopia", &[], &f, false).is_none());
     }
 
     #[test]
@@ -497,7 +520,7 @@ mod tests {
         let (bios, roms) = folders(tmp.path());
         let f = Folders { bios: &bios, roms: &roms };
         for (sys, core) in [("arcade", "mame2003"), ("fba", "fbneo"), ("arcade", "fbneo")] {
-            assert!(check(system(sys), core, &[], &f, false).unwrap().missing.is_empty(), "{sys} {core}");
+            assert!(check(system(sys), core, &[], &f, false).is_none(), "{sys} {core}");
         }
     }
 
@@ -552,6 +575,8 @@ mod tests {
         let (bios, roms) = folders(tmp.path());
         let f = Folders { bios: &bios, roms: &roms };
         assert!(check(system("n64"), "mupen64plus_next", &[], &f, false).is_none());
+        // Genesis Plus GX needs a BIOS for Sega CD, but nothing for Game Gear.
+        assert!(check(system("gamegear"), "genesis_plus_gx", &[], &f, false).is_none());
     }
 
     #[test]
