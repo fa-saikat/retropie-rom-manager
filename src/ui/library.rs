@@ -221,7 +221,7 @@ impl RootView {
                                         .outline()
                                         .icon(Icon::new(IconName::FolderOpen))
                                         .tooltip("Open in file manager")
-                                        .on_click(cx.listener(move |this, _, _, cx| this.open_folder(folder.clone(), cx))),
+                                        .on_click(move |_, _, cx| Self::open_folder(folder.clone(), cx)),
                                 ))
                             })
                             .child(ring(
@@ -618,7 +618,7 @@ impl RootView {
     fn render_toolbar(&self, fullscreen: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focused_header(fullscreen);
         let (muted, radius, ring) = (cx.theme().muted_foreground, cx.theme().radius, cx.theme().ring);
-        let search = self.search_keys(
+        let search = Self::search_keys(
             nav::ringed(
                 Input::new(&self.search)
                     .w(px(240.))

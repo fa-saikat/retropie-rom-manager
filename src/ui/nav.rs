@@ -537,14 +537,14 @@ impl RootView {
                     self.focus_library(fullscreen);
                 }
                 SideItem::AddEmulator => self.open_emulators(window, cx),
-                SideItem::RomsFolder => self.open_folder(library::roms_root(), cx),
+                SideItem::RomsFolder => Self::open_folder(library::roms_root(), cx),
                 SideItem::About => details::open_about(self, window, cx),
                 SideItem::Theme => self.toggle_theme(window, cx),
                 SideItem::Quit => self.request_quit(window, cx),
             }
         } else if let Some(item) = self.focused_header(fullscreen) {
             match item {
-                HeaderItem::Folder => self.open_folder(self.system_folder(), cx),
+                HeaderItem::Folder => Self::open_folder(self.system_folder(), cx),
                 HeaderItem::Scrape => self.start_scrape(Vec::new(), window, cx),
                 HeaderItem::Bios => self.open_bios_list(window, cx),
                 HeaderItem::AddRom => self.pick_and_install(window, cx),
@@ -681,7 +681,7 @@ impl RootView {
     }
 
     /// The main window's key handlers, for its root element.
-    pub(super) fn nav_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
+    pub(super) fn nav_actions(root: Div, cx: &mut Context<Self>) -> Div {
         root.on_action(cx.listener(Self::nav_up))
             .on_action(cx.listener(Self::nav_down))
             .on_action(cx.listener(Self::nav_left))
@@ -704,7 +704,7 @@ impl RootView {
     }
 
     /// The search field, wrapped so its own keys reach `RootView`.
-    pub(super) fn search_keys(&self, field: impl IntoElement, cx: &mut Context<Self>) -> Div {
+    pub(super) fn search_keys(field: impl IntoElement, cx: &mut Context<Self>) -> Div {
         div()
             .key_context(SEARCH_CONTEXT)
             .on_action(cx.listener(Self::nav_search_leave))

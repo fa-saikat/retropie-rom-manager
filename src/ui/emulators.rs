@@ -96,7 +96,7 @@ impl RootView {
         let installed = SYSTEMS.iter().filter(|s| self.runnable.contains(s.id)).count();
 
         let (muted, radius, ring) = (cx.theme().muted_foreground, cx.theme().radius, cx.theme().ring);
-        let search = self.search_keys(
+        let search = Self::search_keys(
             nav::ringed(
                 Input::new(&self.emu_search)
                     .w(px(240.))

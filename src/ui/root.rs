@@ -554,7 +554,7 @@ impl RootView {
 
     /// Folder buttons open the desktop's file manager. In fullscreen it
     /// would open behind the app, so they're hidden there (#41).
-    pub(super) fn open_folder(&self, folder: PathBuf, cx: &mut App) {
+    pub(super) fn open_folder(folder: PathBuf, cx: &mut App) {
         let _ = std::fs::create_dir_all(&folder);
         cx.open_with_system(&folder);
     }
@@ -1200,7 +1200,7 @@ impl Render for RootView {
             .on_action(cx.listener(Self::focus_search))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.hide_ring(cx)));
         let osk = self.render_osk(window, cx);
-        self.nav_actions(root, cx)
+        Self::nav_actions(root, cx)
             .relative()
             .size_full()
             .flex()

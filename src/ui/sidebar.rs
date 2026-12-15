@@ -331,7 +331,7 @@ impl RootView {
                 footer.child(
                     footer_row("open-roms", Icon::new(IconName::FolderOpen), "ROMs folder", is(SideItem::RomsFolder), cx)
                         .tooltip(|window, cx| Tooltip::new("Open ~/RetroPie/roms").build(window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_folder(roms_root.clone(), cx))),
+                        .on_click(move |_, _, cx| Self::open_folder(roms_root.clone(), cx)),
                 )
             })
             .child(
