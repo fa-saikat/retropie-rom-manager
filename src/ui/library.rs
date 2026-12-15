@@ -847,10 +847,7 @@ impl RootView {
         let t = cx.theme();
         let status = self.status_of(entry);
         let (title, tags) = entry.title_and_tags();
-        let cover = match status {
-            ScrapeStatus::Scraped(m) => m.cover.clone().or(m.screenshot.clone()).filter(|p| p.is_file()),
-            _ => None,
-        };
+        let cover = status.art();
         let placeholder = self.art_placeholder(entry, cx);
 
         let misplaced = self.misplaced_as(entry);
@@ -881,7 +878,7 @@ impl RootView {
                     let (bg, fg, mono) = (t.muted, t.muted_foreground, entry.monogram());
                     let loading = mono.clone();
                     art.child(
-                        img(covers::sized(&path, scale::small_art()))
+                        img(covers::sized(path, scale::small_art()))
                             .size_full()
                             .object_fit(ObjectFit::Cover)
                             .with_loading(move || initials_tile(bg, fg, loading.clone()).into_any_element())
@@ -1004,10 +1001,7 @@ impl RootView {
         let rows = games.iter().enumerate().map(|(i, entry)| {
             let status = self.status_of(entry);
             let (title, tags) = entry.title_and_tags();
-            let thumb_cover = match status {
-                ScrapeStatus::Scraped(m) => m.cover.clone().filter(|p| p.is_file()),
-                _ => None,
-            };
+            let thumb_cover = status.cover_art();
             let byline = match status {
                 ScrapeStatus::Scraped(m) => [m.year.clone(), m.developer.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · "),
                 ScrapeStatus::NoMatch => "No match on ScreenScraper".into(),
@@ -1050,7 +1044,7 @@ impl RootView {
                         .font_bold()
                         .text_color(t.muted_foreground)
                         .map(|thumb| match thumb_cover {
-                            Some(path) => thumb.child(img(covers::sized(&path, scale::small_art())).size_full().object_fit(ObjectFit::Cover)),
+                            Some(path) => thumb.child(img(covers::sized(path, scale::small_art())).size_full().object_fit(ObjectFit::Cover)),
                             None => thumb.child(entry.monogram()),
                         }),
                 )

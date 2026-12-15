@@ -305,10 +305,7 @@ impl RootView {
         let accent = theme::accent(self.selected.accent);
         let bp = self.bp();
         let game = self.bp_game();
-        let cover = |e: &GameEntry| match self.status_of(e) {
-            ScrapeStatus::Scraped(m) => m.cover.clone().or(m.screenshot.clone()).filter(|p| p.is_file()),
-            _ => None,
-        };
+        let cover = |e: &GameEntry| self.status_of(e).art();
 
         // Background: the cover, dimmed, or a glow in the system's colour
         // with the game's initials (or the system's name) as a watermark.
@@ -326,7 +323,7 @@ impl RootView {
                     div()
                         .absolute()
                         .inset_0()
-                        .child(img(covers::sized(&path, scale::large_art())).size_full().object_fit(ObjectFit::Cover))
+                        .child(img(covers::sized(path, scale::large_art())).size_full().object_fit(ObjectFit::Cover))
                         .with_animation(
                             SharedString::from(format!("bp-cover-{}", path.display())),
                             Animation::new(Duration::from_millis(420)).with_easing(ease_in_out),
@@ -481,10 +478,7 @@ impl RootView {
                 let target_opacity = if i < focus { 0. } else if focused || in_tiles { 1. } else { 0.55 };
                 let (title, _) = game.title_and_tags();
                 let status = self.status_of(game);
-                let cover = match status {
-                    ScrapeStatus::Scraped(m) => m.cover.clone().or(m.screenshot.clone()).filter(|p| p.is_file()),
-                    _ => None,
-                };
+                let cover = status.art();
                 let tile = div()
                     .id(("bp-tile", i))
                     .relative()
@@ -497,7 +491,7 @@ impl RootView {
                             .rounded(shape::md())
                             .overflow_hidden()
                             .map(|d| match cover {
-                                Some(path) => d.bg(black()).child(img(covers::sized(&path, scale::small_art())).size_full().object_fit(ObjectFit::Cover)),
+                                Some(path) => d.bg(black()).child(img(covers::sized(path, scale::small_art())).size_full().object_fit(ObjectFit::Cover)),
                                 None => d
                                     .bg(placeholder_fill(accent, &title))
                                     .flex()

@@ -133,8 +133,8 @@ fn render_body(s: &Snapshot, cx: &App) -> impl IntoElement {
     let t = cx.theme();
     let (title, tags) = s.entry.title_and_tags();
     let meta = s.meta.as_ref();
-    let screenshot = meta.and_then(|m| m.screenshot.clone()).filter(|p| p.is_file());
-    let cover = meta.and_then(|m| m.cover.clone()).filter(|p| p.is_file());
+    let screenshot = meta.and_then(GameMeta::screenshot_art);
+    let cover = meta.and_then(GameMeta::cover_art);
     let has_banner = screenshot.is_some();
 
     let banner = screenshot.map(|path| {
@@ -143,7 +143,7 @@ fn render_body(s: &Snapshot, cx: &App) -> impl IntoElement {
             .rounded(t.radius_lg)
             .overflow_hidden()
             .bg(t.muted)
-            .child(img(covers::sized(&path, scale::large_art())).size_full().object_fit(ObjectFit::Cover))
+            .child(img(covers::sized(path, scale::large_art())).size_full().object_fit(ObjectFit::Cover))
     });
 
     let box_art = div()
@@ -163,7 +163,7 @@ fn render_body(s: &Snapshot, cx: &App) -> impl IntoElement {
         .font_bold()
         .text_color(t.muted_foreground)
         .map(|b| match cover {
-            Some(path) => b.child(img(covers::sized(&path, scale::small_art())).size_full().object_fit(ObjectFit::Cover)),
+            Some(path) => b.child(img(covers::sized(path, scale::small_art())).size_full().object_fit(ObjectFit::Cover)),
             None => b.child(s.entry.monogram()),
         });
 
