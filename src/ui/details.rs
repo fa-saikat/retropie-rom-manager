@@ -896,7 +896,7 @@ pub(super) fn confirm_quit(view: &RootView, window: &mut Window, cx: &mut Contex
     if view.setup.is_some() {
         busy.push("Skyscraper is still being installed. Stopping RetroPie-Setup now can leave it half-installed.".to_string());
     }
-    if view.installing > 0 {
+    if !view.adding.is_empty() {
         busy.push("ROMs are still being copied. Quitting now can leave incomplete files in ~/RetroPie/roms.".to_string());
     }
     let this = cx.entity().downgrade();

@@ -7,7 +7,7 @@
 use anyhow::{anyhow, Result};
 use std::collections::HashMap;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -313,19 +313,89 @@ pub struct Installed {
     pub files: Vec<PathBuf>,
 }
 
+/// What an install is doing while it reports progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// Copying the file, or the files a zip held, into the ROM folder.
+    Copying,
+    /// Unpacking a zip.
+    Extracting,
+}
+
+/// Called as an install goes: the stage, bytes done and bytes in all for
+/// that stage. A total of 0 means the size isn't known (an archive that
+/// only `unzip` or `7z` can open).
+pub type OnProgress<'a> = &'a dyn Fn(Stage, u64, u64);
+
+/// Bytes read between progress reports.
+const CHUNK: u64 = 1 << 20;
+
+/// Copy one file into place, reporting bytes done as the Copying stage.
+/// Copies a chunk at a time through `io::copy`, which keeps the kernel's
+/// file-to-file fast path (`copy_file_range`).
+fn copy_file(src: &Path, dest: &Path, on_progress: OnProgress) -> io::Result<()> {
+    let from = fs::File::open(src)?;
+    let total = from.metadata()?.len();
+    let mut to = fs::File::create(dest)?;
+    let mut done = 0u64;
+    on_progress(Stage::Copying, 0, total);
+    loop {
+        let n = io::copy(&mut (&from).take(CHUNK), &mut to)?;
+        if n == 0 {
+            return Ok(());
+        }
+        done += n;
+        on_progress(Stage::Copying, done, total);
+    }
+}
+
+/// A zip being read, reporting how far into it the reader has got. The
+/// zip crate reads entries front to back, so the position is the progress.
+/// Reporting starts once the archive's index has been read from its end.
+struct ReadProgress<'a> {
+    file: fs::File,
+    pos: u64,
+    len: u64,
+    reporting: &'a std::cell::Cell<bool>,
+    on_progress: OnProgress<'a>,
+}
+
+impl io::Read for ReadProgress<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.pos += n as u64;
+        if self.reporting.get() {
+            (self.on_progress)(Stage::Extracting, self.pos.min(self.len), self.len);
+        }
+        Ok(n)
+    }
+}
+
+impl io::Seek for ReadProgress<'_> {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.pos = self.file.seek(to)?;
+        Ok(self.pos)
+    }
+}
+
 /// Install a single downloaded file for `system`. Zips are extracted (or
 /// copied as-is if they don't contain a matching rom); anything else is
 /// copied verbatim if its extension is accepted.
-pub fn install_file(src: &Path, system: &SystemDef) -> Result<Installed> {
-    install_file_into(src, system, &ensure_system_dir(system)?)
+pub fn install_file(src: &Path, system: &SystemDef, on_progress: OnProgress) -> Result<Installed> {
+    install_file_into(src, system, &ensure_system_dir(system)?, on_progress)
 }
 
-fn install_file_into(src: &Path, system: &SystemDef, target_dir: &Path) -> Result<Installed> {
+fn install_file_into(
+    src: &Path,
+    system: &SystemDef,
+    target_dir: &Path,
+    on_progress: OnProgress,
+) -> Result<Installed> {
     let target_dir = target_dir.to_path_buf();
     let ext = ext_lower(src);
 
     if ext == ".zip" && system.extensions.contains(&".zip") {
-        return install_zip(src, &target_dir, system);
+        return install_zip(src, &target_dir, system, on_progress);
     }
 
     let mut file_name = src
@@ -351,7 +421,7 @@ fn install_file_into(src: &Path, system: &SystemDef, target_dir: &Path) -> Resul
     }
 
     let dest = unique_dest(&target_dir, &file_name);
-    fs::copy(src, &dest)?;
+    copy_file(src, &dest, on_progress)?;
     Ok(Installed {
         summary: format!("copied -> {}", dest.file_name().unwrap().to_string_lossy()),
         files: vec![dest],
@@ -387,15 +457,22 @@ fn zip_contains_rom(src: &Path, rom_exts: &[&str]) -> bool {
 ///   1. `zip` crate (fast, zero external deps, handles standard zips)
 ///   2. system `unzip` binary (self-extracting stubs, Zip64 quirks)
 ///   3. system `7z` binary (split/multi-part archives, everything else)
-fn extract_zip(src: &Path, tmp_dir: &Path) -> Result<()> {
+fn extract_zip(src: &Path, tmp_dir: &Path, on_progress: OnProgress) -> Result<()> {
     let file = fs::File::open(src)?;
-    match zip::ZipArchive::new(file) {
+    let len = file.metadata()?.len();
+    let reporting = std::cell::Cell::new(false);
+    let reader = ReadProgress { file, pos: 0, len, reporting: &reporting, on_progress };
+    match zip::ZipArchive::new(reader) {
         Ok(mut archive) => {
+            on_progress(Stage::Extracting, 0, len);
+            reporting.set(true);
             archive.extract(tmp_dir)?;
             return Ok(());
         }
         Err(_) => { /* fall through to unzip */ }
     }
+    // The command-line tools don't say how far along they are.
+    on_progress(Stage::Extracting, 0, 0);
 
     let unzip = Command::new("unzip")
         .args(["-q", "-o"])
@@ -425,22 +502,27 @@ fn extract_zip(src: &Path, tmp_dir: &Path) -> Result<()> {
     }
 }
 
-fn install_zip(src: &Path, target_dir: &Path, system: &SystemDef) -> Result<Installed> {
+fn install_zip(src: &Path, target_dir: &Path, system: &SystemDef, on_progress: OnProgress) -> Result<Installed> {
     let rom_exts = rom_exts_for(system);
 
     // Arcade-style systems: the zip *is* the rom, nothing to extract.
     if rom_exts.is_empty() || !zip_contains_rom(src, &rom_exts) {
         let file_name = src.file_name().unwrap().to_string_lossy().to_string();
         let dest = unique_dest(target_dir, &file_name);
-        fs::copy(src, &dest)?;
+        copy_file(src, &dest, on_progress)?;
         return Ok(Installed {
             summary: format!("copied as-is -> {}", dest.file_name().unwrap().to_string_lossy()),
             files: vec![dest],
         });
     }
 
-    let tmp_dir = tempfile::Builder::new().prefix("retropie-rom-manager-").tempdir()?;
-    extract_zip(src, tmp_dir.path())?;
+    // Extract next to the ROM folder, on the same filesystem, so moving
+    // the files into place below is a rename and not a second copy. The
+    // library only lists system folders, so this hidden one never shows.
+    let tmp_dir = tempfile::Builder::new()
+        .prefix(".retropie-rom-manager-")
+        .tempdir_in(target_dir.parent().unwrap_or(target_dir))?;
+    extract_zip(src, tmp_dir.path(), on_progress)?;
 
     let wanted = files_to_install(&walk_files(tmp_dir.path())?, &rom_exts);
     let is_disc = wanted.iter().any(|f| !crate::detect::sheet_files(f).is_empty());
@@ -468,7 +550,7 @@ fn install_zip(src: &Path, target_dir: &Path, system: &SystemDef) -> Result<Inst
     if moved.is_empty() {
         let file_name = src.file_name().unwrap().to_string_lossy().to_string();
         let dest = unique_dest(target_dir, &file_name);
-        fs::copy(src, &dest)?;
+        copy_file(src, &dest, on_progress)?;
         return Ok(Installed {
             summary: format!(
                 "no matching roms inside, copied as-is -> {}",
@@ -665,12 +747,12 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
 
         let n64 = *crate::systems::by_id("n64").unwrap();
-        let done = install_file_into(&src, &n64, &target).unwrap();
+        let done = install_file_into(&src, &n64, &target, NOOP).unwrap();
         assert_eq!(done.files, vec![target.join("Mario.v64")]);
 
         // Unidentified files with an unsupported extension are still refused.
         fs::write(tmp.path().join("notes.bin"), b"hello").unwrap();
-        assert!(install_file_into(&tmp.path().join("notes.bin"), &n64, &target).is_err());
+        assert!(install_file_into(&tmp.path().join("notes.bin"), &n64, &target, NOOP).is_err());
     }
 
     #[test]
@@ -783,7 +865,7 @@ mod tests {
         let target = tmp.path().join("dreamcast");
         fs::create_dir_all(&target).unwrap();
 
-        let done = install_file_into(&src, &dreamcast_system(), &target).unwrap();
+        let done = install_file_into(&src, &dreamcast_system(), &target, NOOP).unwrap();
 
         assert_eq!(done.files.len(), 6);
         assert_eq!(
@@ -814,7 +896,7 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("track01.bin"), b"another game").unwrap();
 
-        assert!(install_file_into(&src, &dreamcast_system(), &target).is_err());
+        assert!(install_file_into(&src, &dreamcast_system(), &target, NOOP).is_err());
         assert_eq!(names_in(&target), ["track01.bin"]);
         assert_eq!(fs::read(target.join("track01.bin")).unwrap(), b"another game");
     }
@@ -855,5 +937,63 @@ mod tests {
             .collect();
         result.sort_by(|a, b| a.name.cmp(&b.name));
         result
+    }
+
+    const NOOP: OnProgress = &|_, _, _| {};
+
+    /// Every (stage, done, total) an install reported, in order.
+    fn record(f: impl FnOnce(OnProgress)) -> Vec<(Stage, u64, u64)> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        f(&|stage, done, total| seen.borrow_mut().push((stage, done, total)));
+        seen.into_inner()
+    }
+
+    #[test]
+    fn copying_a_file_reports_progress_up_to_its_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let size = (3 << 20) + 5; // a few chunks and a partial one
+        let src = tmp.path().join("Sonic.md");
+        fs::write(&src, vec![7u8; size]).unwrap();
+        let target = tmp.path().join("megadrive");
+        fs::create_dir_all(&target).unwrap();
+        let megadrive = *crate::systems::by_id("megadrive").unwrap();
+
+        let seen = record(|on| {
+            install_file_into(&src, &megadrive, &target, on).unwrap();
+        });
+
+        let size = size as u64;
+        assert_eq!(seen.first(), Some(&(Stage::Copying, 0, size)));
+        assert_eq!(seen.last(), Some(&(Stage::Copying, size, size)));
+        assert!(seen.windows(2).all(|w| w[0].1 <= w[1].1));
+        assert_eq!(fs::metadata(target.join("Sonic.md")).unwrap().len(), size);
+    }
+
+    #[test]
+    fn extracting_a_zip_reports_how_far_into_it_the_reader_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = zip_of(
+            tmp.path(),
+            "MK Gold.zip",
+            &[
+                ("MK Gold/MK Gold.gdi", GDI),
+                ("MK Gold/MK Gold (Track 1).bin", &[1; 4096]),
+                ("MK Gold/MK Gold (Track 2).raw", &[2; 4096]),
+                ("MK Gold/MK Gold (Track 3).bin", &[3; 4096]),
+            ],
+        );
+        let target = tmp.path().join("dreamcast");
+        fs::create_dir_all(&target).unwrap();
+
+        let seen = record(|on| {
+            install_file_into(&src, &dreamcast_system(), &target, on).unwrap();
+        });
+
+        // Progress is how far into the zip the reader is, out of its size.
+        let len = fs::metadata(&src).unwrap().len();
+        assert_eq!(seen.first(), Some(&(Stage::Extracting, 0, len)));
+        assert!(seen.iter().all(|&(stage, done, all)| stage == Stage::Extracting && all == len && done <= len));
+        assert!(seen.windows(2).all(|w| w[0].1 <= w[1].1));
+        assert!(seen.last().unwrap().1 > len / 2);
     }
 }

@@ -70,6 +70,23 @@ pub struct SetupJob {
     pub line: String,
 }
 
+/// One Add ROM batch, as far as it has got. Shared with the background
+/// install, which writes it, and read by the library's progress row.
+#[derive(Clone, Default)]
+pub struct AddProgress {
+    /// Files already added.
+    pub finished: usize,
+    /// Files in the batch.
+    pub files: usize,
+    /// The name of the file being added.
+    pub name: String,
+    /// What's happening to it; None before it starts.
+    pub stage: Option<library::Stage>,
+    /// Bytes done and in all for the stage. A total of 0 means unknown.
+    pub done: u64,
+    pub total: u64,
+}
+
 /// A game in one system's folder whose contents say it's for another.
 #[derive(Clone)]
 pub struct Misplaced {
@@ -156,7 +173,9 @@ pub struct RootView {
     pub(super) maker_filter: Option<&'static str>,
     pub(super) scrape: Option<ScrapeJob>,
     /// Batches of ROMs still being copied or extracted.
-    pub(super) installing: usize,
+    pub(super) adding: Vec<Arc<Mutex<AddProgress>>>,
+    /// The redraw loop for `adding` is running.
+    adding_polled: bool,
     /// The quit confirmation is showing, so another request doesn't stack a second one.
     pub(super) quit_open: bool,
     /// Add ROM's file browser, while it's open.
@@ -218,7 +237,8 @@ impl RootView {
             emu_query: String::new(),
             maker_filter: None,
             scrape: None,
-            installing: 0,
+            adding: Vec::new(),
+            adding_polled: false,
             quit_open: false,
             browser: None,
             browser_focus: cx.focus_handle(),
@@ -593,13 +613,28 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.installing += 1;
+        let progress = Arc::new(Mutex::new(AddProgress { files: jobs.len(), ..Default::default() }));
+        self.adding.push(progress.clone());
+        self.poll_adding(cx);
+        cx.notify();
+
+        let batch = progress.clone();
         cx.spawn_in(window, async move |this, cx| {
             let results = cx
                 .background_spawn(async move {
                     jobs.into_iter()
-                        .map(|(p, system)| {
-                            let r = library::install_file(&p, system);
+                        .enumerate()
+                        .map(|(i, (p, system))| {
+                            {
+                                let mut now = batch.lock().unwrap();
+                                now.finished = i;
+                                now.name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                                (now.stage, now.done, now.total) = (None, 0, 0);
+                            }
+                            let r = library::install_file(&p, system, &|stage, done, total| {
+                                let mut now = batch.lock().unwrap();
+                                (now.stage, now.done, now.total) = (Some(stage), done, total);
+                            });
                             (p, system, r)
                         })
                         .collect::<Vec<_>>()
@@ -607,7 +642,7 @@ impl RootView {
                 .await;
 
             this.update_in(cx, |this, window, cx| {
-                this.installing -= 1;
+                this.adding.retain(|p| !Arc::ptr_eq(p, &progress));
                 let selected = this.selected;
                 let mut installed = Vec::new();
                 for (path, system, result) in results {
@@ -637,6 +672,46 @@ impl RootView {
                 }
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Redraw while ROMs are being added, when the progress row would
+    /// change. Stops once the last batch is done.
+    fn poll_adding(&mut self, cx: &mut Context<Self>) {
+        if self.adding_polled {
+            return;
+        }
+        self.adding_polled = true;
+        cx.spawn(async move |this, cx| {
+            let mut last = None;
+            loop {
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                let running = this
+                    .update(cx, |this, cx| {
+                        if this.adding.is_empty() {
+                            this.adding_polled = false;
+                            return false;
+                        }
+                        let now: Vec<_> = this
+                            .adding
+                            .iter()
+                            .map(|p| {
+                                let b = p.lock().unwrap();
+                                (b.finished, b.stage, b.done, b.total)
+                            })
+                            .collect();
+                        if last.as_ref() != Some(&now) {
+                            last = Some(now);
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !running {
+                    break;
+                }
+            }
         })
         .detach();
     }
