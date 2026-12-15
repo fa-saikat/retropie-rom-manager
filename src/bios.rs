@@ -135,7 +135,7 @@ const SEGA_CD_BIOS: Requirement = bios(
 );
 
 /// The Flycast docs list both as optional: it has an HLE BIOS. They give no
-/// checksum for the flash file.
+/// checksum for the flash file; this one is from a real dump.
 const DREAMCAST_BIOS: Requirement = bios(
     "Dreamcast BIOS",
     &["dreamcast"],
@@ -143,7 +143,7 @@ const DREAMCAST_BIOS: Requirement = bios(
     &[file("dc/dc_boot.bin", None, &["e10c53c2f8b90bab96ead2d368858623"])],
 );
 const DREAMCAST_FLASH: Requirement =
-    bios("Dreamcast flash memory", &["dreamcast"], Need::Optional, &[file("dc/dc_flash.bin", None, &[])]);
+    bios("Dreamcast flash memory", &["dreamcast"], Need::Optional, &[file("dc/dc_flash.bin", None, &["0a93f7940c455905bea6e392dfde92a4"])]);
 
 const FDS_BIOS: Requirement = bios(
     "Famicom Disk System BIOS",
@@ -171,14 +171,18 @@ const LYNX_BIOS: Requirement = bios(
     &[file("lynxboot.img", None, &["fcd403db69f54290b51035d82f835e7b"])],
 );
 
-/// Neo Geo games need the BIOS set as a zip. FinalBurn Neo looks in the
-/// BIOS folder's `fbneo` folder (where its docs say to put it), next to the
-/// games, then the BIOS folder itself. Its contents differ between emulator
-/// versions, so there's no single checksum.
+/// Neo Geo games need the BIOS set as a zip. Only the `neogeo` system:
+/// arcade folders mix games for many boards, and most don't use it.
+/// FinalBurn Neo looks in the BIOS folder's `fbneo` folder (where its docs
+/// say to put it), next to the games, then the BIOS folder itself. Its
+/// contents differ between emulator versions, so there's no single checksum.
 const NEOGEO_BIOS: Requirement = Requirement {
     places: &[Place::BiosSubdir("fbneo"), Place::RomDir, Place::BiosDir],
-    ..bios("Neo Geo BIOS set", &["neogeo", "fba", "arcade"], Need::Required, &[file("neogeo.zip", None, &[])])
+    ..bios("Neo Geo BIOS set", &["neogeo"], Need::Required, &[file("neogeo.zip", None, &[])])
 };
+
+/// MAME looks for the BIOS set next to the games only.
+const MAME_NEOGEO_BIOS: Requirement = Requirement { places: &[Place::RomDir], ..NEOGEO_BIOS };
 
 const GBA_BIOS: Requirement = bios(
     "Game Boy Advance BIOS",
@@ -234,8 +238,8 @@ pub const EMULATORS: &[Emulator] = &[
     emu("mednafen_lynx", "Beetle Lynx", &[LYNX_BIOS]),
     emu("fbneo", "FinalBurn Neo", &[NEOGEO_BIOS]),
     emu("fbalpha2012", "FB Alpha 2012", &[NEOGEO_BIOS]),
-    emu("mame2003_plus", "MAME 2003-Plus", &[NEOGEO_BIOS]),
-    emu("mame2003", "MAME 2003", &[NEOGEO_BIOS]),
+    emu("mame2003_plus", "MAME 2003-Plus", &[MAME_NEOGEO_BIOS]),
+    emu("mame2003", "MAME 2003", &[MAME_NEOGEO_BIOS]),
     emu("mgba", "mGBA", &[GBA_BIOS]),
     emu("gpsp", "gpSP", &[GBA_BIOS]),
     emu("gambatte", "Gambatte", &[GB_BIOS, GBC_BIOS]),
@@ -485,6 +489,27 @@ mod tests {
             fs::write(tmp.path().join(place).join("neogeo.zip"), b"x").unwrap();
             assert!(check(system("neogeo"), "fbneo", &[], &f, false).unwrap().missing.is_empty(), "{place}");
         }
+    }
+
+    #[test]
+    fn arcade_folders_are_not_warned_about_the_neo_geo_bios() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (bios, roms) = folders(tmp.path());
+        let f = Folders { bios: &bios, roms: &roms };
+        for (sys, core) in [("arcade", "mame2003"), ("fba", "fbneo"), ("arcade", "fbneo")] {
+            assert!(check(system(sys), core, &[], &f, false).unwrap().missing.is_empty(), "{sys} {core}");
+        }
+    }
+
+    #[test]
+    fn mame_looks_for_the_neo_geo_bios_next_to_the_games_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (bios, roms) = folders(tmp.path());
+        let f = Folders { bios: &bios, roms: &roms };
+        fs::write(bios.join("neogeo.zip"), b"x").unwrap();
+        assert!(check(system("neogeo"), "mame2003", &[], &f, false).unwrap().blocks());
+        fs::write(roms.join("neogeo.zip"), b"x").unwrap();
+        assert!(!check(system("neogeo"), "mame2003", &[], &f, false).unwrap().blocks());
     }
 
     #[test]
