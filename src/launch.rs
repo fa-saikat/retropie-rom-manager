@@ -80,6 +80,33 @@ pub fn can_run(system: &SystemDef) -> bool {
     emulators_for(system).is_some()
 }
 
+/// The libretro core a command runs, by its file name: `mednafen_psx` for
+/// `… -L /opt/retropie/libretrocores/lr-beetle-psx/mednafen_psx_libretro.so …`.
+/// None for standalone emulators.
+pub fn core_from_command(command: &str) -> Option<String> {
+    let mut words = command.split_whitespace();
+    let path = loop {
+        let word = words.next()?;
+        if word == "-L" || word == "--libretro" {
+            break words.next()?;
+        }
+        if let Some(path) = word.strip_prefix("--libretro=") {
+            break path;
+        }
+    };
+    let name = Path::new(path.trim_matches(|c| c == '"' || c == '\'')).file_name()?.to_str()?;
+    name.strip_suffix("_libretro.so").map(str::to_string)
+}
+
+/// The core of `system`'s default emulator, and the cores of all the
+/// emulators set up for it.
+pub fn cores_for(system: &SystemDef) -> Option<(String, Vec<String>)> {
+    let emulators = emulators_for(system)?;
+    let default = core_from_command(emulators.default_command()?.1)?;
+    let all = emulators.commands.iter().filter_map(|(_, c)| core_from_command(c)).collect();
+    Some((default, all))
+}
+
 /// Single-quote for bash.
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
@@ -171,6 +198,17 @@ pub fn log_tail(log: &Path, lines: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finds_the_core_a_command_runs() {
+        let cmd = "/opt/retropie/emulators/retroarch/bin/retroarch -L /opt/retropie/libretrocores/lr-beetle-psx/mednafen_psx_libretro.so --config /opt/retropie/configs/psx/retroarch.cfg %ROM%";
+        assert_eq!(core_from_command(cmd).as_deref(), Some("mednafen_psx"));
+        assert_eq!(
+            core_from_command("retroarch --libretro=/usr/lib/libretro/flycast_libretro.so %ROM%").as_deref(),
+            Some("flycast")
+        );
+        assert_eq!(core_from_command("/opt/retropie/emulators/mupen64plus/bin/mupen64plus.sh %ROM%"), None);
+    }
+
     use super::*;
 
     const SNES_CFG: &str = r#"

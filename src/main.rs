@@ -1,4 +1,5 @@
 mod assets;
+mod bios;
 mod browse;
 mod cli;
 mod config;

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::{cli, config};
+use crate::bios;
 use crate::detect;
 use crate::launch;
 use crate::library::{self, GameEntry, Libraries};
@@ -182,6 +183,8 @@ pub struct RootView {
     pub(super) browser: Option<super::browser::Browser>,
     pub(super) browser_focus: FocusHandle,
     pub(super) nav: super::nav::Nav,
+    /// BIOS files the selected system's emulator is missing (#74).
+    pub(super) bios: Option<bios::Report>,
     /// Games across every listed system that belong somewhere else.
     /// Filled in the background.
     pub(super) misplaced: Vec<Misplaced>,
@@ -208,6 +211,13 @@ impl RootView {
         let emu_subscription = cx.subscribe_in(&emu_search, window, |this, state, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
                 this.emu_query = state.read(cx).value().to_string();
+                cx.notify();
+            }
+        });
+        // Coming back to the window after copying a BIOS file in, say, the
+        // file manager clears the notice without a restart.
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.check_bios() {
                 cx.notify();
             }
         });
@@ -243,13 +253,14 @@ impl RootView {
             browser: None,
             browser_focus: cx.focus_handle(),
             nav: super::nav::Nav::new(),
+            bios: None,
             misplaced: Vec::new(),
             detect_cache: Arc::default(),
             audit_generation: 0,
             focus_handle,
             osk: None,
             osk_focus: cx.focus_handle(),
-            _subscriptions: vec![subscription, emu_subscription],
+            _subscriptions: vec![subscription, emu_subscription, activation],
         };
         cx.set_global(QuitTarget(cx.entity().downgrade()));
         // Closing the window (its close button, Alt+F4) asks first too.
@@ -348,6 +359,7 @@ impl RootView {
         self.can_install_skyscraper = skyscraper_setup::retropie_setup_script().is_some();
         self.es_running = scraper::emulationstation_running();
         self.runnable = systems::SYSTEMS.iter().filter(|s| launch::can_run(s)).map(|s| s.id).collect();
+        self.check_bios();
         let listed = libraries.into_iter().filter(|(s, _)| self.is_enabled(s)).collect();
         self.audit(listed, cx);
         cx.notify();
@@ -382,6 +394,26 @@ impl RootView {
             .ok();
         })
         .detach();
+    }
+
+    /// Look again for the BIOS files the selected system's emulator needs.
+    /// True when what the notice says changed.
+    fn check_bios(&mut self) -> bool {
+        let cd_games = self.games.iter().any(|g| g.files.iter().any(|f| bios::is_cd_game(f)));
+        let report = self.bios_report(cd_games);
+        let shown = |r: &Option<bios::Report>| r.as_ref().map(|r| (r.worst(), r.advice.clone()));
+        let changed = shown(&report) != shown(&self.bios);
+        self.bios = report;
+        changed
+    }
+
+    /// The selected system's BIOS check, for games that are (or include)
+    /// CD images or not.
+    fn bios_report(&self, cd_games: bool) -> Option<bios::Report> {
+        let (core, cores) = launch::cores_for(self.selected)?;
+        let bios_dir = config::bios_dir();
+        let folders = bios::Folders { bios: &bios_dir, roms: &self.system_folder() };
+        bios::check(self.selected, &core, &cores, &folders, cd_games)
     }
 
     pub(super) fn is_enabled(&self, system: &SystemDef) -> bool {
@@ -1033,7 +1065,28 @@ impl RootView {
 
     /// Start `entry` with RetroPie's default emulator for the selected
     /// system, and watch for it to quit.
+    /// If the emulator is missing a BIOS file this game needs, it says so
+    /// instead, with "Play anyway" for those who know better (#74).
     pub(super) fn run_game(&mut self, entry: &GameEntry, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            return;
+        }
+        // The system's report covers this game unless it's a CD game and
+        // the system had none when it was made.
+        let cd_game = entry.files.iter().any(|f| bios::is_cd_game(f));
+        let report = match &self.bios {
+            Some(report) if !cd_game || report.cd_games => Some(report.clone()),
+            _ => self.bios_report(cd_game),
+        };
+        if let Some(report) = report.filter(|r| r.blocks()) {
+            super::details::confirm_play_without_bios(self, entry.clone(), report, window, cx);
+            return;
+        }
+        self.start_game(entry, window, cx);
+    }
+
+    /// Start `entry` without checking for BIOS files.
+    pub(super) fn start_game(&mut self, entry: &GameEntry, window: &mut Window, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
         }

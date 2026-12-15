@@ -1044,3 +1044,37 @@ pub(super) fn open_about(view: &mut RootView, window: &mut Window, cx: &mut Cont
     });
 }
 
+
+/// Play, when the emulator is missing a BIOS file the game needs: say what
+/// to add and where instead of starting a game that will fail. Cancel has
+/// focus; "Play anyway" is for those who know better (#74).
+pub(super) fn confirm_play_without_bios(
+    view: &mut RootView,
+    entry: GameEntry,
+    report: crate::bios::Report,
+    window: &mut Window,
+    cx: &mut Context<RootView>,
+) {
+    let (title, _) = entry.title_and_tags();
+    let description = format!("{} can't start {title} without it. {}", report.emulator.name, report.advice);
+    let heading = format!("{} needs a BIOS file", view.selected.display_name);
+    let this = cx.entity().downgrade();
+    let keys = Confirm::open(window, cx);
+    window.open_alert_dialog(cx, move |alert: AlertDialog, window, cx| {
+        let (this, entry) = (this.clone(), entry.clone());
+        alert
+            .width(px(DIALOG_WIDTH))
+            .p(px(DIALOG_PADDING))
+            .title(heading.clone())
+            .description(description.clone())
+            .footer(keys.footer(
+                "Cancel",
+                Button::new("play-anyway").label("Play anyway"),
+                move |window, cx| {
+                    this.update(cx, |view, cx| view.start_game(&entry, window, cx)).ok();
+                },
+                window,
+                cx,
+            ))
+    });
+}
