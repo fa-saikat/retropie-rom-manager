@@ -828,7 +828,6 @@ pub(super) fn group(
         }
     };
     let vertical = {
-        let rows = rows.clone();
         move |down: bool, window: &mut Window, cx: &mut App| {
             let Some((r, c)) = find(&rows, window) else { return };
             let target = if down { rows.get(r + 1) } else { r.checked_sub(1).and_then(|r| rows.get(r)) };

@@ -13,6 +13,7 @@
 //!
 //! Like `library`, no GPUI dependency, so it's unit tested with `cargo test`.
 
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use crate::systems::SystemDef;
@@ -406,7 +407,7 @@ fn advice(missing: &[&Requirement], alternative: Option<&Emulator>, bios_dir: &P
         .collect::<Vec<_>>()
         .join(" ");
     if let Some(other) = alternative {
-        text.push_str(&format!(" Or switch to {}, which includes a free replacement BIOS.", other.name));
+        let _ = write!(text, " Or switch to {}, which includes a free replacement BIOS.", other.name);
     }
     text
 }

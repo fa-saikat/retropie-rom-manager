@@ -147,8 +147,8 @@ impl RootView {
             );
 
         // Maker filter chips: All, then each maker with its count.
-        let makers: Vec<Option<&'static str>> = std::iter::once(None).chain(MAKERS.iter().copied().map(Some)).collect();
-        let filters = h_flex().flex_wrap().gap_2().children(makers.into_iter().enumerate().map(|(i, maker)| {
+        let makers = std::iter::once(None).chain(MAKERS.iter().copied().map(Some));
+        let filters = h_flex().flex_wrap().gap_2().children(makers.enumerate().map(|(i, maker)| {
             let selected = self.maker_filter == maker;
             let focused = focused_header == Some(HeaderItem::Maker(maker));
             let count = match maker {

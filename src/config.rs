@@ -56,7 +56,7 @@ pub fn load_enabled() -> Vec<&'static str> {
 }
 
 pub fn save_enabled(ids: &[&str]) -> Result<()> {
-    write(path(), &ids.iter().map(|id| format!("{id}\n")).collect::<String>())
+    write(path(), &ids.iter().flat_map(|id| [*id, "\n"]).collect::<String>())
 }
 
 fn parse_theme(text: &str) -> Option<Theme> {

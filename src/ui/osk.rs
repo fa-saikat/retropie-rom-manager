@@ -150,8 +150,8 @@ impl RootView {
         let mut text = self.osk_text().to_string();
         edit(&mut text);
         match self.page {
-            Page::System => self.query = text.clone(),
-            Page::Emulators => self.emu_query = text.clone(),
+            Page::System => self.query.clone_from(&text),
+            Page::Emulators => self.emu_query.clone_from(&text),
         }
         self.active_search().update(cx, |s, cx| s.set_value(text, window, cx));
         cx.notify();

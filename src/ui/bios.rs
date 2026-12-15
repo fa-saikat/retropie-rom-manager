@@ -5,6 +5,7 @@
 //! GPUI Kit re-runs a dialog's builder on every frame, so each dialog works
 //! out its text once, before it opens, and shares it with the builder.
 
+use std::fmt::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -119,9 +120,11 @@ impl RootView {
                         Some(report) if report.blocks() => {
                             let still: Vec<&str> =
                                 report.missing.iter().filter(|r| r.need == Need::Required).map(|r| r.what).collect();
-                            message.push_str(&format!(" {} still needs {}.", system.display_name, and_list(&still)));
+                            let _ = write!(message, " {} still needs {}.", system.display_name, and_list(&still));
                         }
-                        Some(_) => message.push_str(&format!(" {} is ready to play.", system.display_name)),
+                        Some(_) => {
+                            let _ = write!(message, " {} is ready to play.", system.display_name);
+                        }
                         None => {}
                     }
                     window.push_notification(Notification::success(message).title("BIOS added"), cx);
