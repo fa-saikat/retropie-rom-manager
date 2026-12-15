@@ -14,8 +14,11 @@ retropie-rom-manager (2.6.0-1) unstable; urgency=low
     /tmp, so big games no longer fill a RAM-backed /tmp.
   * The desktop file has an "Open in Big Picture" action, for launchers
     and pinned dock icons.
+  * Systems with hundreds of games scroll and switch more smoothly: only
+    the games near the screen are drawn, and covers are no longer looked
+    up on disk on every frame.
 
- -- FA Saikat <fahimabrar.saikat@gmail.com>  Tue, 15 Dec 2026 23:24:39 +0600
+ -- FA Saikat <fahimabrar.saikat@gmail.com>  Wed, 16 Dec 2026 00:01:14 +0600
 
 retropie-rom-manager (2.5.1-1) unstable; urgency=low
 
