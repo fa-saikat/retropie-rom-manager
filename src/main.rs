@@ -6,6 +6,9 @@ mod cli;
 mod config;
 mod covers;
 mod detect;
+// Nothing calls this until games start without RetroPie (#88).
+#[allow(dead_code)]
+mod emulators;
 mod gamepad;
 mod launch;
 mod library;
