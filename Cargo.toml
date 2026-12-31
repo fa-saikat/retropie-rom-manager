@@ -84,4 +84,9 @@ assets = [
     ["assets/systems/*", "usr/share/retropie-rom-manager/assets/systems/", "644"],
     # System logos for the library header and the picker, with their credits.
     ["assets/logos/*", "usr/share/retropie-rom-manager/assets/logos/", "644"],
+    # Controller profiles for RetroArch, with their licence.
+    ["assets/controllers/COPYING", "usr/share/retropie-rom-manager/assets/controllers/", "644"],
+    ["assets/controllers/README.md", "usr/share/retropie-rom-manager/assets/controllers/", "644"],
+    ["assets/controllers/udev/*", "usr/share/retropie-rom-manager/assets/controllers/udev/", "644"],
+    ["assets/controllers/letters/udev/*", "usr/share/retropie-rom-manager/assets/controllers/letters/udev/", "644"],
 ]
