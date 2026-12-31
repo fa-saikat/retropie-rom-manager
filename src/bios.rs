@@ -239,6 +239,25 @@ const ATARI5200_BIOS: Requirement = bios(
     &[file("5200.rom", None, &["281f20ea4320404ec820fb7ec0693b38"])],
 );
 
+/// FreeChaF starts games without these, using its own replacement code,
+/// which it calls experimental. The Channel F II's first file works in
+/// place of the original's.
+const CHANNELF_BIOS_1: Requirement = bios(
+    "Channel F BIOS, part 1",
+    &["channelf"],
+    Need::Recommended,
+    &[
+        file("sl31253.bin", None, &["ac9804d4c0e9d07e33472e3726ed15c3"]),
+        file("sl90025.bin", None, &["95d339631d867c8f1d15a5f2ec26069d"]),
+    ],
+);
+const CHANNELF_BIOS_2: Requirement = bios(
+    "Channel F BIOS, part 2",
+    &["channelf"],
+    Need::Recommended,
+    &[file("sl31254.bin", None, &["da98f4bb3242ab80d76629021bb27585"])],
+);
+
 const fn emu(core: &'static str, name: &'static str, needs: &'static [Requirement]) -> Emulator {
     Emulator { core, name, needs }
 }
@@ -268,6 +287,7 @@ pub const EMULATORS: &[Emulator] = &[
     emu("gambatte", "Gambatte", &[GB_BIOS, GBC_BIOS]),
     emu("prosystem", "ProSystem", &[ATARI7800_BIOS]),
     emu("atari800", "Atari800", &[ATARI5200_BIOS]),
+    emu("freechaf", "FreeChaF", &[CHANNELF_BIOS_1, CHANNELF_BIOS_2]),
 ];
 
 pub fn emulator(core: &str) -> Option<&'static Emulator> {
