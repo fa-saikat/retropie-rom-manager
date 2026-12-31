@@ -5818,6 +5818,8 @@ dependencies = [
  "md-5",
  "rfd",
  "roxmltree 0.20.0",
+ "serde",
+ "serde_json",
  "tempfile",
  "zip",
 ]
