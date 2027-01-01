@@ -25,6 +25,9 @@ use ureq::http::{header, StatusCode};
 /// Give up when nothing arrives for this long.
 const STALLED: Duration = Duration::from_secs(30);
 
+/// More than any list of files needs.
+const MOST_TEXT: usize = 1024 * 1024;
+
 /// How soon a cancel is noticed.
 const POLL: Duration = Duration::from_millis(100);
 
@@ -109,22 +112,12 @@ impl Checksum {
 /// Bytes so far, and the total if the server said.
 pub type OnProgress<'a> = &'a dyn Fn(u64, Option<u64>);
 
-/// Download `url`, which must be `https`, into the folder `dir` and return
-/// the file. Setting `cancel` stops it.
-pub fn fetch(
-    url: &str,
-    dir: &Path,
-    checksum: Option<Checksum>,
-    cancel: &AtomicBool,
-    on_progress: OnProgress,
-) -> Result<PathBuf, Error> {
-    Client::new(true, STALLED).fetch(url, dir, checksum, cancel, on_progress)
-}
-
-struct Client {
+pub struct Client {
     agent: ureq::Agent,
     stalled: Duration,
 }
+
+type Request = ureq::RequestBuilder<ureq::typestate::WithoutBody>;
 
 /// What the network thread hands over: first the answer, then its body.
 enum Event {
@@ -144,7 +137,16 @@ struct Answer {
 }
 
 impl Client {
-    /// Tests use a local server without `https`.
+    /// For everything but tests, which use a local server without `https`.
+    pub fn https() -> Self {
+        Self::new(true, STALLED)
+    }
+
+    #[cfg(test)]
+    pub fn for_tests() -> Self {
+        Self::new(false, Duration::from_millis(500))
+    }
+
     fn new(https_only: bool, stalled: Duration) -> Self {
         let config = ureq::Agent::config_builder()
             .https_only(https_only)
@@ -160,7 +162,32 @@ impl Client {
         Self { agent: config.into(), stalled }
     }
 
-    fn fetch(
+    /// The text at `url`, for something small like a list of files.
+    pub fn text(&self, url: &str, cancel: &AtomicBool) -> Result<String, Error> {
+        let events = self.request(self.agent.get(url));
+        found(self.answer(&events, cancel)?.status)?;
+        let mut text = Vec::new();
+        loop {
+            match self.next(&events, cancel)? {
+                Event::Data(data) if text.len() + data.len() > MOST_TEXT => return Err(Error::Damaged),
+                Event::Data(data) => text.extend(data),
+                Event::End => return Ok(String::from_utf8_lossy(&text).into_owned()),
+                Event::Failed(err) => return Err(err),
+                Event::Answer(_) => unreachable!("sent once, before the body"),
+            }
+        }
+    }
+
+    /// The size of the file at `url`, if the server says.
+    pub fn size(&self, url: &str, cancel: &AtomicBool) -> Result<Option<u64>, Error> {
+        let answer = self.answer(&self.request(self.agent.head(url)), cancel)?;
+        found(answer.status)?;
+        Ok(answer.length)
+    }
+
+    /// Download `url` into the folder `dir` and return the file. Setting
+    /// `cancel` stops it.
+    pub fn fetch(
         &self,
         url: &str,
         dir: &Path,
@@ -215,19 +242,20 @@ impl Client {
         let have = file.metadata()?.len();
         // A weak ETag (`W/"…"`) doesn't promise the same bytes.
         let saved = fs::read_to_string(etag).ok().filter(|tag| have > 0 && tag.starts_with('"'));
-        let mut events = self.request(url, saved.map(|tag| (have, tag)));
+        let mut request = self.agent.get(url);
+        if let Some(tag) = saved {
+            request = request.header(header::RANGE, format!("bytes={have}-")).header(header::IF_RANGE, tag);
+        }
+        let mut events = self.request(request);
         let mut answer = self.answer(&events, cancel)?;
         let continues = answer.status == StatusCode::PARTIAL_CONTENT && answer.start == Some(have);
         if !continues && (answer.status == StatusCode::PARTIAL_CONTENT || answer.status == StatusCode::RANGE_NOT_SATISFIABLE) {
             // Not the part that was asked for, so ask for all of it.
-            events = self.request(url, None);
+            events = self.request(self.agent.get(url));
             answer = self.answer(&events, cancel)?;
         }
-        match answer.status {
-            StatusCode::OK => {}
-            StatusCode::PARTIAL_CONTENT if continues => {}
-            StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Error::NotFound),
-            status => return Err(Error::Other(format!("The server answered with an error ({status})."))),
+        if !continues {
+            found(answer.status)?;
         }
 
         let mut done = if continues { have } else { 0 };
@@ -281,14 +309,9 @@ impl Client {
         }
     }
 
-    /// Ask for `url` on a thread of its own, because a blocked read can't be
-    /// cancelled. The thread ends when the receiver is dropped.
-    /// `from` is where to continue, and the ETag the file must still have.
-    fn request(&self, url: &str, from: Option<(u64, String)>) -> Receiver<Event> {
-        let mut request = self.agent.get(url);
-        if let Some((start, etag)) = from {
-            request = request.header(header::RANGE, format!("bytes={start}-")).header(header::IF_RANGE, etag);
-        }
+    /// Send `request` on a thread of its own, because a blocked read can't
+    /// be cancelled. The thread ends when the receiver is dropped.
+    fn request(&self, request: Request) -> Receiver<Event> {
         let (send, events) = sync_channel(4);
         std::thread::spawn(move || {
             if let Err(err) = transfer(request, &send) {
@@ -299,7 +322,16 @@ impl Client {
     }
 }
 
-fn transfer(request: ureq::RequestBuilder<ureq::typestate::WithoutBody>, send: &SyncSender<Event>) -> Result<(), Error> {
+/// `Ok` if the server sent what was asked for.
+fn found(status: StatusCode) -> Result<(), Error> {
+    match status {
+        StatusCode::OK => Ok(()),
+        StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
+        status => Err(Error::Other(format!("The server answered with an error ({status})."))),
+    }
+}
+
+fn transfer(request: Request, send: &SyncSender<Event>) -> Result<(), Error> {
     let response = request.call().map_err(|err| {
         log::warn!("download failed: {err}");
         match err {
@@ -466,7 +498,7 @@ mod tests {
     }
 
     fn client() -> Client {
-        Client::new(false, Duration::from_millis(500))
+        Client::for_tests()
     }
 
     fn answer(mut stream: std::net::TcpStream, serve: Serve, ranges: &Mutex<Vec<Option<String>>>) {
@@ -629,9 +661,22 @@ mod tests {
         assert!(matches!(fetch(client(), &format!("http://127.0.0.1:{port}/core.zip")), Error::Offline));
         assert!(names(tmp.path()).is_empty(), "no empty file is left");
         // Only https outside tests.
-        assert!(matches!(fetch(Client::new(true, STALLED), &server.url), Error::Other(_)));
+        assert!(matches!(fetch(Client::https(), &server.url), Error::Other(_)));
         assert!(server.ranges.lock().unwrap().iter().all(Option::is_none));
         assert!(matches!(fetch(client(), "http://127.0.0.1/"), Error::Other(_)));
+    }
+
+    #[test]
+    fn reads_small_text_and_sizes() {
+        let cancel = AtomicBool::new(false);
+        let server = Server::new(b"a list");
+        assert_eq!(client().text(&server.url, &cancel).unwrap(), "a list");
+        assert_eq!(client().size(&server.url, &cancel).unwrap(), Some(6));
+        let nope = server.url.replace("core.zip", "nope.zip");
+        assert!(matches!(client().text(&nope, &cancel), Err(Error::NotFound)));
+        assert!(matches!(client().size(&nope, &cancel), Err(Error::NotFound)));
+        server.set(|s| s.file = vec![b'x'; MOST_TEXT + 1]);
+        assert!(matches!(client().text(&server.url, &cancel), Err(Error::Damaged)));
     }
 
     #[test]
