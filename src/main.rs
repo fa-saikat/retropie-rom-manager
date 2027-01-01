@@ -6,15 +6,13 @@ mod cli;
 mod config;
 mod covers;
 mod detect;
-// Nothing calls these three until games start without RetroPie (#88).
-#[allow(dead_code)]
 mod emulators;
 mod gamepad;
+// The install record is for downloads (#76).
 #[allow(dead_code)]
 mod installs;
 mod launch;
 mod library;
-#[allow(dead_code)]
 mod retroarch;
 mod scraper;
 mod skyscraper_setup;
