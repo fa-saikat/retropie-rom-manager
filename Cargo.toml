@@ -21,6 +21,12 @@ tempfile = "3"
 # another dependency, so they add no new code.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Downloads emulators (see download.rs). Small and blocking. Without gzip, so
+# a download's size on disk is the size the server gave.
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+# Check downloads. Both already built for other dependencies.
+crc32fast = "1"
+sha2 = "0.10"
 dirs = "5"
 anyhow = "1"
 # Read-only parse of EmulationStation's gamelist.xml.

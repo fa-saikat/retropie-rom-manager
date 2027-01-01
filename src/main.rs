@@ -6,6 +6,9 @@ mod cli;
 mod config;
 mod covers;
 mod detect;
+// For downloading cores (#76).
+#[allow(dead_code)]
+mod download;
 mod emulators;
 mod gamepad;
 // The install record is for downloads (#76).
