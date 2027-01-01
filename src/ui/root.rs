@@ -152,8 +152,12 @@ pub struct RootView {
     pub(super) enabled: Vec<&'static SystemDef>,
     /// The user's own picks, as saved by `config`.
     saved: Vec<&'static str>,
-    /// Systems RetroPie has an emulator set up for (Play works).
+    /// Systems whose games something installed can run.
     pub(super) runnable: HashSet<&'static str>,
+    /// What the selected system needs before its games can run.
+    pub(super) missing: Option<launch::Missing>,
+    /// An emulator being downloaded (#97).
+    pub(super) emulator_job: Option<super::install::EmulatorJob>,
     pub(super) running: Option<RunningGame>,
     pub(super) games: Vec<GameEntry>,
     /// Scraped metadata for `selected`, keyed by ROM path (from gamelist.xml).
@@ -219,9 +223,10 @@ impl RootView {
             }
         });
         // Coming back to the window after copying a BIOS file in, say, the
-        // file manager clears the notice without a restart.
+        // file manager, or installing RetroArch, clears the notice without
+        // a restart.
         let activation = cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() && this.check_bios() {
+            if window.is_window_active() && this.check_emulators() {
                 cx.notify();
             }
         });
@@ -235,6 +240,8 @@ impl RootView {
             enabled: Vec::new(),
             saved: startup.saved,
             runnable: HashSet::new(),
+            missing: None,
+            emulator_job: None,
             running: None,
             games: Vec::new(),
             gamelist: HashMap::new(),
@@ -295,7 +302,7 @@ impl RootView {
     /// screenshots don't need clicking around.
     /// `ROM_MANAGER_VIEW=list`,
     /// `ROM_MANAGER_OPEN=<card index>` (details sheet),
-    /// `ROM_MANAGER_DIALOG=delete|about|quit|add-rom|add-rom-full|add-bios|bios-list|install-skyscraper|add-system|remove-system|move`,
+    /// `ROM_MANAGER_DIALOG=delete|about|quit|add-rom|add-rom-full|add-bios|bios-list|get-emulator|install-skyscraper|add-system|remove-system|move`,
     /// `ROM_MANAGER_RUN=install-skyscraper|scrape` (start it right away),
     /// `ROM_MANAGER_INSTALL=<file>` (as if it were dropped on the window),
     /// `ROM_MANAGER_ADD_BIOS=<file>[:<file>…]` (as if picked in Add BIOS).
@@ -319,6 +326,7 @@ impl RootView {
             Some("add-rom-full") => self.open_browser_in(Purpose::Roms, super::browser::Layout::Full, window, cx),
             Some("add-bios") => self.open_browser(Purpose::Bios, window, cx),
             Some("bios-list") => self.open_bios_list(window, cx),
+            Some("get-emulator") => self.offer_emulator(None, window, cx),
             Some("install-skyscraper") => super::details::confirm_install_skyscraper(window, cx),
             Some("add-system") => self.open_emulators(window, cx),
             Some("remove-system") => super::details::confirm_remove_system(self.selected, window, cx),
@@ -370,8 +378,7 @@ impl RootView {
         self.skyscraper_installed = scraper::skyscraper_binary().is_some();
         self.can_install_skyscraper = skyscraper_setup::retropie_setup_script().is_some();
         self.es_running = scraper::emulationstation_running();
-        self.runnable = systems::SYSTEMS.iter().filter(|s| launch::can_run(s)).map(|s| s.id).collect();
-        self.check_bios();
+        self.check_emulators();
         let listed = libraries.into_iter().filter(|(s, _)| self.is_enabled(s)).collect();
         self.audit(listed, cx);
         cx.notify();
@@ -406,6 +413,17 @@ impl RootView {
             .ok();
         })
         .detach();
+    }
+
+    /// Look again for what can run each system, and for the BIOS files that
+    /// takes. True when what's shown changed.
+    pub(super) fn check_emulators(&mut self) -> bool {
+        let runnable = systems::SYSTEMS.iter().filter(|s| launch::missing(s).is_none()).map(|s| s.id).collect();
+        let missing = launch::missing(self.selected);
+        let changed = runnable != self.runnable || missing != self.missing;
+        (self.runnable, self.missing) = (runnable, missing);
+        // Always both: a new emulator can need other BIOS files.
+        self.check_bios() || changed
     }
 
     /// Look again for the BIOS files the selected system's emulator needs.
@@ -452,10 +470,6 @@ impl RootView {
     /// Flagged games, anywhere, that belong to `system`.
     pub(super) fn waiting_for(&self, system: &SystemDef) -> Vec<&Misplaced> {
         self.misplaced.iter().filter(|m| m.to.id == system.id).collect()
-    }
-
-    pub(super) fn can_run(&self) -> bool {
-        self.runnable.contains(self.selected.id)
     }
 
     pub(super) fn select_system(
@@ -1074,12 +1088,16 @@ impl RootView {
     // Playing
     // -----------------------------------------------------------------------
 
-    /// Start `entry` with RetroPie's default emulator for the selected
-    /// system, and watch for it to quit.
+    /// Start `entry` with the selected system's emulator, and watch for it
+    /// to quit. If nothing can run it, offer the emulator first (#97).
     /// If the emulator is missing a BIOS file this game needs, it says so
     /// instead, with "Play anyway" for those who know better (#74).
     pub(super) fn run_game(&mut self, entry: &GameEntry, window: &mut Window, cx: &mut Context<Self>) {
         if self.running.is_some() {
+            return;
+        }
+        if self.missing.is_some() {
+            self.offer_emulator(Some(entry.clone()), window, cx);
             return;
         }
         // The system's report covers this game unless it's a CD game and

@@ -93,6 +93,8 @@ pub enum HeaderItem {
     /// The BIOS list, for systems whose emulator uses BIOS files (#75).
     Bios,
     AddRom,
+    /// Cancel on the row of an emulator being downloaded (#97).
+    CancelDownload,
     /// The button on the notice under the header, when it has one.
     Notice,
     Search,
@@ -215,6 +217,9 @@ impl RootView {
         }
         title.push(HeaderItem::AddRom);
         let mut rows = vec![title];
+        if self.emulator_job.is_some() {
+            rows.push(vec![HeaderItem::CancelDownload]);
+        }
         if self.notice_action().is_some() {
             rows.push(vec![HeaderItem::Notice]);
         }
@@ -552,6 +557,7 @@ impl RootView {
                 HeaderItem::Scrape => self.start_scrape(Vec::new(), window, cx),
                 HeaderItem::Bios => self.open_bios_list(window, cx),
                 HeaderItem::AddRom => self.pick_and_install(window, cx),
+                HeaderItem::CancelDownload => self.cancel_download(cx),
                 HeaderItem::Notice => self.run_notice_action(window, cx),
                 // No keyboard is expected in fullscreen: type on screen (#56).
                 HeaderItem::Search if fullscreen => self.open_osk(window, cx),
@@ -603,7 +609,7 @@ impl RootView {
             return;
         }
         if let Some(entry) = self.focused_game() {
-            if self.can_run() && self.misplaced_as(&entry).is_none() && self.running.is_none() {
+            if self.misplaced_as(&entry).is_none() && self.running.is_none() {
                 self.run_game(&entry, window, cx);
             }
         }

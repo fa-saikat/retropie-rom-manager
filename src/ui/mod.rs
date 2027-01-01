@@ -3,6 +3,7 @@ mod bios;
 mod browser;
 mod details;
 mod emulators;
+mod install;
 mod library;
 pub mod motion;
 pub mod nav;

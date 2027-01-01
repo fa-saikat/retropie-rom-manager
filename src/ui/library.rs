@@ -97,6 +97,8 @@ pub(super) enum NoticeAction {
     MoveOne(GameEntry, &'static SystemDef),
     /// Several get a confirmation listing where each goes.
     MoveAll,
+    /// Download the emulator nothing here runs without (#97).
+    GetEmulator,
     InstallSkyscraper,
     ScrapeMissing,
     /// The BIOS notice's Add BIOS (#75).
@@ -172,6 +174,7 @@ impl RootView {
                                 .gap_5()
                                 .child(self.render_header(window.is_fullscreen(), cx))
                                 .children(self.render_adding(window.is_fullscreen(), cx))
+                                .children(self.render_download(window.is_fullscreen(), cx))
                                 .children(self.render_notice(window.is_fullscreen(), cx))
                                 .child(self.render_toolbar(window.is_fullscreen(), cx))
                                 .child(self.render_library(window, cx)),
@@ -367,7 +370,7 @@ impl RootView {
     /// Icon tile + bold lead + muted sentence + optional action, tinted with
     /// `tone`. Shared by the notices that need a button (the kit's `Alert`
     /// has no action slot).
-    fn notice_row(
+    pub(super) fn notice_row(
         tone: Hsla,
         icon: impl Into<Icon>,
         lead: String,
@@ -379,7 +382,7 @@ impl RootView {
     }
 
     /// `notice_row`, larger when `large`, for reading from a couch.
-    fn notice_row_sized(
+    pub(super) fn notice_row_sized(
         tone: Hsla,
         icon: impl Into<Icon>,
         lead: String,
@@ -455,6 +458,9 @@ impl RootView {
         if self.setup.is_some() || self.running.is_some() {
             return None;
         }
+        if self.missing.is_some() && self.downloading_needed().is_none() {
+            return self.needed_core().map(|_| NoticeAction::GetEmulator);
+        }
         match self.misplaced_games().as_slice() {
             [] => {}
             [m] => return Some(NoticeAction::MoveOne(m.entry.clone(), m.to)),
@@ -479,6 +485,7 @@ impl RootView {
         match self.notice_action() {
             Some(NoticeAction::MoveOne(entry, to)) => self.move_game(entry, to, window, cx),
             Some(NoticeAction::MoveAll) => details::confirm_move_misplaced(self, window, cx),
+            Some(NoticeAction::GetEmulator) => self.offer_emulator(None, window, cx),
             Some(NoticeAction::InstallSkyscraper) => details::confirm_install_skyscraper(window, cx),
             Some(NoticeAction::ScrapeMissing) => self.scrape_unscraped(window, cx),
             Some(NoticeAction::AddBios) => self.pick_bios(window, cx),
@@ -528,6 +535,10 @@ impl RootView {
                 None,
                 cx,
             ));
+        }
+        // Nothing here starts without an emulator, so this comes first.
+        if let Some(notice) = self.render_missing(|button| ring(button.on_click(run())), cx) {
+            return Some(notice);
         }
         // A game in the wrong folder won't even start, so this outranks
         // anything about artwork.
@@ -916,7 +927,7 @@ impl RootView {
 
         let misplaced = self.misplaced_as(entry);
         // A misplaced game would start in the wrong emulator.
-        let can_play = self.can_run() && misplaced.is_none();
+        let can_play = misplaced.is_none();
 
         // Chips on the art: what's wrong with it, if anything.
         let flags = h_flex()
@@ -1087,7 +1098,7 @@ impl RootView {
             let open_entry = (*entry).clone();
             let delete_entry = (*entry).clone();
             let play_entry = (*entry).clone();
-            let can_play = self.can_run() && self.misplaced_as(entry).is_none();
+            let can_play = self.misplaced_as(entry).is_none();
             let focused = self.focused_library() == Some(LibItem::Game(i));
             h_flex()
                 .id(("row", i))

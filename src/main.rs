@@ -4,13 +4,9 @@ mod bios;
 mod browse;
 mod cli;
 mod config;
-// Until the interface offers it (#97).
-#[allow(dead_code)]
 mod cores;
 mod covers;
 mod detect;
-// For `cores`.
-#[allow(dead_code)]
 mod download;
 mod emulators;
 mod gamepad;

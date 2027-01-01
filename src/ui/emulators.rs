@@ -135,7 +135,7 @@ impl RootView {
                 div()
                     .text_sm()
                     .text_color(t.muted_foreground)
-                    .child("Every system RetroPie can run. Add one to put it in your sidebar and get a ROM folder for it."),
+                    .child("Every system ROM Manager can run. Add one to put it in your sidebar and get a ROM folder for it."),
             )
             .child(
                 h_flex()

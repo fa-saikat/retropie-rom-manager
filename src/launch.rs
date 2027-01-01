@@ -191,9 +191,9 @@ pub fn parse_emulators(text: &str) -> Emulators {
     emulators
 }
 
-/// Something installed can run `system`'s games.
-pub fn can_run(system: &SystemDef) -> bool {
-    current(system).is_ok()
+/// What has to be installed before `system`'s games can run, if anything.
+pub fn missing(system: &SystemDef) -> Option<Missing> {
+    current(system).err()?.downcast().ok()
 }
 
 /// The libretro core a command runs, by its file name: `mednafen_psx` for
