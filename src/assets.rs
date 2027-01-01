@@ -130,6 +130,12 @@ pub fn system_photo(system: &crate::systems::SystemDef) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// Controller profiles for RetroArch (see `retroarch`).
+#[allow(dead_code)] // Until games start without RetroPie (#88).
+pub fn controller_profiles() -> Option<PathBuf> {
+    assets_root().map(|root| root.join("controllers")).filter(|dir| dir.is_dir())
+}
+
 #[cfg(test)]
 mod tests {
     use super::AppAssets;

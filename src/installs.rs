@@ -42,6 +42,12 @@ impl Folders {
         Ok(Self { data: app(dirs::data_dir())?, config: app(dirs::config_dir())?, cache: app(dirs::cache_dir())? })
     }
 
+    /// Everything under `root`, for tests.
+    #[cfg(test)]
+    pub fn in_dir(root: &Path) -> Self {
+        Self { data: root.join("data"), config: root.join("config"), cache: root.join("cache") }
+    }
+
     pub fn cores(&self) -> PathBuf {
         self.data.join("cores")
     }
@@ -198,7 +204,7 @@ mod tests {
     use super::*;
 
     fn folders(root: &Path) -> Folders {
-        Folders { data: root.join("data"), config: root.join("config"), cache: root.join("cache") }
+        Folders::in_dir(root)
     }
 
     fn core(folders: &Folders, id: &str, date: &str) -> Installed {

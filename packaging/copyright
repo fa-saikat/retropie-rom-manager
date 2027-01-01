@@ -10,6 +10,12 @@ Files: assets/icons/*.svg assets/retropie-rom-manager.svg
 Copyright: 2020-2026 Tabler Icons (https://tabler.io), MIT-licensed (https://github.com/tabler/tabler-icons/blob/main/LICENSE); stroke color normalized for this app's sidebar.
 License: MIT
 
+Files: assets/controllers/*
+Copyright: 2019 The RetroArch team
+           1997-2025 Sam Lantinga <slouken@libsdl.org>
+License: MIT and Zlib
+Comment: From https://github.com/libretro/retroarch-joypad-autoconfig, changed as assets/controllers/README.md says. Both licences are in assets/controllers/COPYING.
+
 Files: vendor/gpui-pre-wgpu/*
 Copyright: Zed Industries, Inc.
 License: Apache-2.0
