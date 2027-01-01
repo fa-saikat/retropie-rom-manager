@@ -4,14 +4,17 @@ mod bios;
 mod browse;
 mod cli;
 mod config;
+// Until the interface offers it (#97).
+#[allow(dead_code)]
+mod cores;
 mod covers;
 mod detect;
-// For downloading cores (#76).
+// For `cores`.
 #[allow(dead_code)]
 mod download;
 mod emulators;
 mod gamepad;
-// The install record is for downloads (#76).
+// Parts are for updates and removal (#91).
 #[allow(dead_code)]
 mod installs;
 mod launch;
