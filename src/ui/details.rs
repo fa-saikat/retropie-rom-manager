@@ -48,8 +48,8 @@ struct Snapshot {
     misplaced: Option<&'static SystemDef>,
     /// ...and it isn't in the sidebar yet, so moving adds it.
     move_adds: bool,
-    /// RetroPie has an emulator for this system.
-    can_run: bool,
+    /// Name of the emulator Play would download first, if it's missing.
+    needs: Option<&'static str>,
     /// Another game is already running.
     running: bool,
 }
@@ -76,14 +76,14 @@ pub(super) fn open_details(view: &mut RootView, entry: &GameEntry, window: &mut 
             detect::detect(&file).filter(|found| found.id != view.selected.id)
         }),
         move_adds: false,
-        can_run: view.can_run(),
+        needs: view.needed_core().map(|core| core.name),
         running: view.running.is_some(),
     };
     let snapshot = Snapshot { move_adds: snapshot.misplaced.is_some_and(|to| !view.is_enabled(to)), ..snapshot };
     let this = cx.entity().downgrade();
     let keys = SheetKeys::new(cx);
     // Play (or Move) when it can be pressed, else the first button that can.
-    let first = if snapshot.misplaced.is_some() || (snapshot.can_run && !snapshot.running) {
+    let first = if snapshot.misplaced.is_some() || !snapshot.running {
         &keys.main
     } else if snapshot.misplaced.is_none() && snapshot.can_scrape {
         &keys.scrape
@@ -383,14 +383,12 @@ fn render_media(s: &Snapshot, cx: &App) -> impl IntoElement {
 fn render_footer(s: &Snapshot, keys: &SheetKeys, this: WeakEntity<RootView>, window: &Window, cx: &App) -> impl IntoElement {
     let fullscreen = window.is_fullscreen();
     let folder = library::roms_root().join(s.system.folder);
-    let play_tooltip = if !s.can_run {
-        format!("RetroPie has no emulator set up for {}", s.system.display_name)
-    } else if s.running {
-        "Another game is running".to_string()
-    } else {
-        "Play without opening EmulationStation".to_string()
+    let play_tooltip = match s.needs {
+        _ if s.running => "Another game is running".to_string(),
+        Some(emulator) => format!("Asks to download the {emulator} emulator first"),
+        None => "Play without opening EmulationStation".to_string(),
     };
-    let can_play = s.can_run && !s.running;
+    let can_play = !s.running;
 
     let play = {
         let (this, entry) = (this.clone(), s.entry.clone());
@@ -907,6 +905,9 @@ pub(super) fn confirm_quit(view: &RootView, window: &mut Window, cx: &mut Contex
     }
     if view.setup.is_some() {
         busy.push("Skyscraper is still being installed. Stopping RetroPie-Setup now can leave it half-installed.".to_string());
+    }
+    if let Some(job) = &view.emulator_job {
+        busy.push(format!("{} is still downloading. The next try continues where it stopped.", job.core.name));
     }
     if !view.adding.is_empty() {
         busy.push("ROMs are still being copied. Quitting now can leave incomplete files in ~/RetroPie/roms.".to_string());

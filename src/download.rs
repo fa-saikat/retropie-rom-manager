@@ -79,6 +79,7 @@ impl From<io::Error> for Error {
 /// What a file's contents must add up to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checksum {
+    #[allow(dead_code)] // libretro has no SHA-256s. For other programs (#93).
     Sha256([u8; 32]),
     Crc32(u32),
 }

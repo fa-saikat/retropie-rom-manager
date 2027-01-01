@@ -77,26 +77,12 @@ impl AssetSource for AppAssets {
 /// 2. `assets/` in the current working directory (`cargo run` from repo root)
 /// 3. the Debian package's `/usr/share/retropie-rom-manager/assets`
 fn assets_root() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("assets");
-            if candidate.is_dir() {
-                return Some(candidate);
-            }
-        }
-    }
+    assets_roots().find(|dir| dir.is_dir())
+}
 
-    let cwd_candidate = PathBuf::from("assets");
-    if cwd_candidate.is_dir() {
-        return Some(cwd_candidate);
-    }
-
-    let system_candidate = PathBuf::from("/usr/share/retropie-rom-manager/assets");
-    if system_candidate.is_dir() {
-        return Some(system_candidate);
-    }
-
-    None
+fn assets_roots() -> impl Iterator<Item = PathBuf> {
+    let beside_program = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("assets")));
+    beside_program.into_iter().chain(["assets".into(), "/usr/share/retropie-rom-manager/assets".into()])
 }
 
 /// Icon for a system.
@@ -130,9 +116,15 @@ pub fn system_photo(system: &crate::systems::SystemDef) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// Controller profiles for RetroArch (see `retroarch`).
+/// Controller profiles for RetroArch (see `retroarch`). Controllers do
+/// nothing in games without them, so every place is tried: the first
+/// `assets` folder may be from a version that didn't have them yet.
 pub fn controller_profiles() -> Option<PathBuf> {
-    assets_root().map(|root| root.join("controllers")).filter(|dir| dir.is_dir())
+    let found = assets_roots().map(|root| root.join("controllers")).find(|dir| dir.join("udev").is_dir());
+    if found.is_none() {
+        log::warn!("no controller profiles found, so controllers won't work in games: assets/controllers is missing");
+    }
+    found
 }
 
 #[cfg(test)]

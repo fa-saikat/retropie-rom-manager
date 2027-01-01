@@ -12,14 +12,14 @@
 //! Sizes are 1080p pixels through `scale::px`, so a 4K TV scales up.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon, Sizable, StyledExt, WindowExt};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon, Sizable, StyledExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use std::time::Duration;
 
 use super::details;
+use super::install;
 use super::motion;
 use super::root::RootView;
 use super::scale::{self, px};
@@ -270,12 +270,8 @@ impl RootView {
         if self.running.is_some() {
             return;
         }
-        if !self.can_run() {
-            window.push_notification(
-                Notification::warning(format!("Install the {} emulator with RetroPie-Setup first.", self.selected.display_name))
-                    .title("No emulator for this system"),
-                cx,
-            );
+        if let Some(job) = self.downloading_needed() {
+            install::confirm_stop_download(job.core, window, cx);
             return;
         }
         if self.misplaced_as(&entry).is_some() {
@@ -605,7 +601,8 @@ impl RootView {
             })
             .child(chip(ext, true));
 
-        let can_play = self.can_run() && self.misplaced_as(entry).is_none();
+        let can_play = self.misplaced_as(entry).is_none();
+        let needs = can_play && self.missing.is_some();
         let play_focused = bp.zone == Zone::Play;
         let play = h_flex()
             .id("bp-play")
@@ -626,11 +623,16 @@ impl RootView {
                 }
             })
             .when(self.running.is_some(), |b| b.opacity(0.6))
-            .child(Icon::new(IconName::Play).with_size(px(26.)))
-            .child(match (&self.running, can_play) {
+            .child(Icon::new(if needs { IconName::Download } else { IconName::Play }).with_size(px(26.)))
+            .child(match (&self.running, self.downloading_needed()) {
                 (Some(_), _) => "Playing…".to_string(),
-                (None, true) => "Play".to_string(),
-                (None, false) => "No emulator installed".to_string(),
+                _ if !can_play => "For another system".to_string(),
+                (None, Some(job)) => match job.percent() {
+                    Some(percent) => format!("Downloading {percent}%"),
+                    None => "Downloading…".to_string(),
+                },
+                (None, None) if needs => "Get the emulator".to_string(),
+                (None, None) => "Play".to_string(),
             })
             .when(play_focused, |b| b.child(focus_ring(shape::sm())))
             .on_click(cx.listener(|this, _, window, cx| this.bp_play(window, cx)));

@@ -76,8 +76,9 @@ section = "utils"
 priority = "optional"
 # dpkg-shlibdeps against the binary picks up GPUI's X11/Wayland/fontconfig deps.
 depends = "$auto"
-# Mounts USB drives picked in the Add ROM browser.
-recommends = "udisks2"
+# udisks2 mounts USB drives picked in the Add ROM browser. RetroArch runs the
+# emulators. Only recommended, because RetroPie has its own copy.
+recommends = "udisks2, retroarch"
 maintainer-scripts = "packaging/DEBIAN"
 changelog = "packaging/changelog"
 assets = [
