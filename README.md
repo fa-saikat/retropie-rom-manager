@@ -77,10 +77,11 @@ you never have to open a file manager or SSH into `~/RetroPie/roms`.
 
 Also:
 
-- **Box art and metadata from [Skyscraper](https://github.com/Gemba/skyscraper)**,
-  the scraper RetroPie ships, using your existing `skyscraper.cfg`.
-  EmulationStation shows the art straight away. If Skyscraper is missing, the
-  app offers to install it. You don't need any API keys.
+- **Box art and metadata from
+  [Skyscraper](https://github.com/Gemba/skyscraper)**, the scraper RetroPie
+  ships, using your existing `skyscraper.cfg`. If you have EmulationStation, it
+  shows the art straight away. If Skyscraper is missing, the app offers to
+  install it. You don't need any API keys.
 - **A details panel for every game**: description, developer, publisher,
   genre, rating, which media types were saved, and every file on disk with its
   size.
@@ -229,8 +230,13 @@ game's files with it.
 
 The app runs Skyscraper the same way RetroPie-Setup's menu does. First it
 gathers data and media for the new ROMs into Skyscraper's cache. Then it
-generates `gamelist.xml` and the images for EmulationStation. Multi-track games
-are scraped once, through their `.cue`, `.gdi` or `.m3u`.
+generates `gamelist.xml` and the images. Multi-track games are scraped once,
+through their `.cue`, `.gdi` or `.m3u`.
+
+With EmulationStation installed, these go in `~/.emulationstation`, so both show
+the same artwork. Otherwise they go in
+`~/.local/share/retropie-rom-manager/artwork`. The app shows artwork from both
+places, so nothing is lost if you install EmulationStation later.
 
 EmulationStation overwrites `gamelist.xml` when it quits. While it's running,
 the app only fills the cache and tells you to quit EmulationStation and scrape

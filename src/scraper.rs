@@ -17,9 +17,14 @@
 //! The user's choices are read from the same `skyscraper.cfg` that the
 //! RetroPie menu edits, so both stay in agreement.
 //!
+//! Artwork goes where EmulationStation finds it, if it's installed, and
+//! otherwise in ROM Manager's own folder (#96). It's read from both, so it
+//! still shows after EmulationStation is installed or removed.
+//!
 //! Like `library`, this module has no GPUI dependency so it's unit-testable.
 
 use anyhow::{anyhow, Result};
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
@@ -126,35 +131,100 @@ pub fn skyscraper_binary() -> Option<PathBuf> {
         .or_else(|| skyscraper_setup::own_copy(&Folders::of_user().ok()?))
 }
 
-/// `~/.emulationstation` — on RetroPie a symlink to
-/// `/opt/retropie/configs/all/emulationstation`.
-fn es_home() -> PathBuf {
-    dirs::home_dir()
-        .expect("no home directory found")
-        .join(".emulationstation")
+/// Where game lists and artwork can be.
+struct Places {
+    roms: PathBuf,
+    /// `~/.emulationstation`: on RetroPie a symlink to
+    /// `/opt/retropie/configs/all/emulationstation`.
+    es: PathBuf,
+    /// ROM Manager's own folder, for when there's no EmulationStation.
+    own: PathBuf,
+    /// EmulationStation is installed, so it gets to see new artwork.
+    use_es: bool,
 }
 
-/// (gamelist folder, media folder) exactly as RetroPie's Skyscraper menu
-/// picks them.
-pub fn output_dirs(system: &SystemDef, settings: &ScraperSettings) -> (PathBuf, PathBuf) {
-    output_dirs_in(system, settings, &library::roms_root(), &es_home())
-}
-
-fn output_dirs_in(
-    system: &SystemDef,
-    settings: &ScraperSettings,
-    roms_root: &Path,
-    es_home: &Path,
-) -> (PathBuf, PathBuf) {
-    if settings.use_rom_folder {
-        let dir = roms_root.join(system.folder);
-        (dir.clone(), dir.join("media"))
-    } else {
-        (
-            es_home.join("gamelists").join(system.folder),
-            es_home.join("downloaded_media").join(system.folder),
-        )
+impl Places {
+    fn of_user() -> Self {
+        let es = dirs::home_dir().expect("no home directory found").join(".emulationstation");
+        let own = Folders::of_user().expect("no home directory found").artwork();
+        let use_es = skyscraper_setup::on_path("emulationstation")
+            || Path::new("/opt/retropie/supplementary/emulationstation").is_dir()
+            || used_by_es(&es);
+        Self { roms: library::roms_root(), es, own, use_es }
     }
+
+    /// (gamelist folder, media folder), with EmulationStation exactly as
+    /// RetroPie's Skyscraper menu picks them.
+    fn output(&self, system: &SystemDef, settings: &ScraperSettings) -> (PathBuf, PathBuf) {
+        if settings.use_rom_folder {
+            let dir = self.roms.join(system.folder);
+            (dir.clone(), dir.join("media"))
+        } else if self.use_es {
+            (self.es.join("gamelists").join(system.folder), self.es.join("downloaded_media").join(system.folder))
+        } else {
+            let dir = self.own.join(system.folder);
+            (dir.clone(), dir.join("media"))
+        }
+    }
+
+    /// The game lists there are. First the one EmulationStation would read,
+    /// which looks in the ROM folder before its own, unless new artwork goes
+    /// in ROM Manager's folder.
+    fn gamelists(&self, system: &SystemDef) -> Vec<PathBuf> {
+        let list = |dir: PathBuf| Some(dir.join("gamelist.xml")).filter(|file| file.is_file());
+        let es = list(self.roms.join(system.folder)).or_else(|| list(self.es.join("gamelists").join(system.folder)));
+        let own = list(self.own.join(system.folder));
+        let lists = if self.use_es { [es, own] } else { [own, es] };
+        lists.into_iter().flatten().collect()
+    }
+
+    fn read(&self, system: &SystemDef) -> HashMap<PathBuf, GameMeta> {
+        let home = dirs::home_dir().unwrap_or_default();
+        let mut games: HashMap<PathBuf, GameMeta> = HashMap::new();
+        for file in self.gamelists(system) {
+            let Ok(text) = fs::read_to_string(&file) else { continue };
+            for (rom, meta) in parse_gamelist(&text, &self.roms.join(system.folder), &home) {
+                match games.entry(rom) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(meta);
+                    }
+                    Entry::Occupied(mut entry) => entry.get_mut().add_copy(meta),
+                }
+            }
+        }
+        games.values_mut().for_each(GameMeta::check_art);
+        games
+    }
+
+    fn remove_media(&self, system: &SystemDef, meta: &GameMeta, settings: &ScraperSettings) -> usize {
+        let allowed = [
+            self.output(system, settings).1,
+            self.es.join("downloaded_media").join(system.folder),
+            self.es.join("downloaded_images").join(system.folder),
+            self.own.join(system.folder).join("media"),
+        ];
+        meta.media_files()
+            .filter(|f| allowed.iter().any(|dir| f.starts_with(dir)))
+            .filter(|f| fs::remove_file(f).is_ok())
+            .count()
+    }
+}
+
+/// EmulationStation has run with the folder `es`, going by the settings it
+/// saves there. The folder alone doesn't tell: ROM Manager used to put
+/// artwork there without EmulationStation too.
+fn used_by_es(es: &Path) -> bool {
+    ["es_settings.cfg", "es_systems.cfg", "es_input.cfg"].iter().any(|file| es.join(file).is_file())
+}
+
+/// New artwork also shows in EmulationStation.
+pub fn shares_with_emulationstation() -> bool {
+    Places::of_user().use_es
+}
+
+/// (gamelist folder, media folder) for new artwork.
+pub fn output_dirs(system: &SystemDef, settings: &ScraperSettings) -> (PathBuf, PathBuf) {
+    Places::of_user().output(system, settings)
 }
 
 /// Command line for one Skyscraper run. `source: Some(..)` = gather step
@@ -403,11 +473,24 @@ pub struct GameMeta {
     /// gamelist is read (see `check_art`) rather than on every frame.
     pub cover_on_disk: bool,
     pub screenshot_on_disk: bool,
+    /// The same game's files from a second game list, which aren't shown but
+    /// go when the game is deleted.
+    other_media: Vec<PathBuf>,
 }
 
 impl GameMeta {
     pub fn has_metadata(&self) -> bool {
         self.cover.is_some() || self.screenshot.is_some() || self.desc.is_some()
+    }
+
+    /// Add what a less preferred game list says about the same game. That's
+    /// shown instead if this one has nothing to show.
+    fn add_copy(&mut self, mut other: GameMeta) {
+        if !self.has_metadata() && other.has_metadata() {
+            std::mem::swap(self, &mut other);
+        }
+        let shown: Vec<PathBuf> = self.media_files().cloned().collect();
+        self.other_media.extend(other.media_files().filter(|f| !shown.contains(f)).cloned());
     }
 
     fn check_art(&mut self) {
@@ -434,6 +517,7 @@ impl GameMeta {
         [&self.cover, &self.screenshot, &self.marquee, &self.video]
             .into_iter()
             .flatten()
+            .chain(&self.other_media)
     }
 }
 
@@ -506,26 +590,10 @@ pub fn media_slots(meta: &GameMeta, settings: &ScraperSettings) -> Vec<MediaSlot
     ]
 }
 
-/// gamelist.xml location, in EmulationStation's own lookup order: the ROM
-/// folder first, then `~/.emulationstation/gamelists/<system>/`.
-fn gamelist_path(system: &SystemDef) -> Option<PathBuf> {
-    [
-        library::roms_root().join(system.folder).join("gamelist.xml"),
-        es_home().join("gamelists").join(system.folder).join("gamelist.xml"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-}
-
 /// Metadata keyed by absolute ROM path. Empty if there's no gamelist yet or
 /// it can't be parsed — callers just show the game without art.
 pub fn read_gamelist(system: &SystemDef) -> HashMap<PathBuf, GameMeta> {
-    let Some(path) = gamelist_path(system) else { return HashMap::new() };
-    let Ok(text) = fs::read_to_string(&path) else { return HashMap::new() };
-    let home = dirs::home_dir().unwrap_or_default();
-    let mut gamelist = parse_gamelist(&text, &library::roms_root().join(system.folder), &home);
-    gamelist.values_mut().for_each(GameMeta::check_art);
-    gamelist
+    Places::of_user().read(system)
 }
 
 fn resolve_path(raw: &str, rom_dir: &Path, home: &Path) -> PathBuf {
@@ -582,20 +650,14 @@ pub fn meta_for<'a>(entry: &GameEntry, gamelist: &'a HashMap<PathBuf, GameMeta>)
     entry.files.iter().find_map(|f| gamelist.get(f))
 }
 
-/// Delete the scraped media for a game that's being uninstalled. Only
-/// touches files inside the system's media folders (Skyscraper's and the
-/// ES built-in scraper's), so a hand-edited gamelist pointing somewhere
+/// Delete the scraped media for a game that's being uninstalled, from
+/// whichever folders have it. Only touches files inside the system's media
+/// folders (Skyscraper's, the ES built-in scraper's and ROM Manager's), so a hand-edited gamelist pointing somewhere
 /// else can't make uninstall delete unrelated files. The stale gamelist
 /// entry itself is harmless — ES skips entries whose ROM is gone, and the
 /// next scrape drops it.
 pub fn remove_media(system: &SystemDef, meta: &GameMeta) -> usize {
-    let settings = load_settings();
-    let (_, media_dir) = output_dirs(system, &settings);
-    let allowed = [media_dir, es_home().join("downloaded_images").join(system.folder)];
-    meta.media_files()
-        .filter(|f| allowed.iter().any(|dir| f.starts_with(dir)))
-        .filter(|f| fs::remove_file(f).is_ok())
-        .count()
+    Places::of_user().remove_media(system, meta, &load_settings())
 }
 
 #[cfg(test)]
@@ -655,16 +717,77 @@ mod tests {
 
     #[test]
     fn output_dirs_follow_use_rom_folder() {
-        let roms = Path::new("/r");
-        let es = Path::new("/es");
-        let (g, m) = output_dirs_in(&psx(), &ScraperSettings::default(), roms, es);
+        let places = Places { roms: "/r".into(), es: "/es".into(), own: "/own".into(), use_es: true };
+        let (g, m) = places.output(&psx(), &ScraperSettings::default());
         assert_eq!(g, PathBuf::from("/es/gamelists/psx"));
         assert_eq!(m, PathBuf::from("/es/downloaded_media/psx"));
 
         let s = ScraperSettings { use_rom_folder: true, ..Default::default() };
-        let (g, m) = output_dirs_in(&psx(), &s, roms, es);
+        let (g, m) = places.output(&psx(), &s);
         assert_eq!(g, PathBuf::from("/r/psx"));
         assert_eq!(m, PathBuf::from("/r/psx/media"));
+
+        let places = Places { use_es: false, ..places };
+        assert_eq!(places.output(&psx(), &s).0, PathBuf::from("/r/psx"));
+        let (g, m) = places.output(&psx(), &ScraperSettings::default());
+        assert_eq!(g, PathBuf::from("/own/psx"));
+        assert_eq!(m, PathBuf::from("/own/psx/media"));
+    }
+
+    /// Writes a game list and its covers where `places` puts new artwork.
+    /// `games` is names, and whether the game was found.
+    fn scraped(places: &Places, games: &[(&str, bool)]) {
+        let (lists, media) = places.output(&psx(), &ScraperSettings::default());
+        fs::create_dir_all(&lists).unwrap();
+        fs::create_dir_all(&media).unwrap();
+        let mut xml = String::from("<gameList>");
+        for (name, found) in games {
+            let cover = media.join(format!("{name}.png"));
+            if *found {
+                fs::write(&cover, "png").unwrap();
+            }
+            let cover = if *found { cover.display().to_string() } else { String::new() };
+            xml += &format!("<game><path>./{name}.cue</path><thumbnail>{cover}</thumbnail></game>");
+        }
+        fs::write(lists.join("gamelist.xml"), xml + "</gameList>").unwrap();
+    }
+
+    #[test]
+    fn artwork_shows_from_both_folders_and_is_deleted_from_both() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |dir: &str| tmp.path().join(dir);
+        let places = |use_es| Places { roms: at("roms"), es: at("es"), own: at("own"), use_es };
+        assert!(places(false).read(&psx()).is_empty());
+        scraped(&places(false), &[("both", true), ("own", true), ("found once", true), ("none", false)]);
+        scraped(&places(true), &[("both", true), ("es", true), ("found once", false), ("none", false)]);
+
+        for use_es in [true, false] {
+            let places = places(use_es);
+            let games = places.read(&psx());
+            let art = |name: &str| games[&at("roms/psx").join(format!("{name}.cue"))].art().map(Path::to_path_buf);
+            let (es, own) = (at("es/downloaded_media/psx"), at("own/psx/media"));
+            assert_eq!(games.len(), 5);
+            assert_eq!(art("both"), Some(if use_es { &es } else { &own }.join("both.png")));
+            assert_eq!(art("own"), Some(own.join("own.png")));
+            assert_eq!(art("es"), Some(es.join("es.png")));
+            assert_eq!(art("found once"), Some(own.join("found once.png")), "one with artwork goes first");
+            assert_eq!(art("none"), None);
+        }
+
+        let (places, settings) = (places(true), ScraperSettings::default());
+        let games = places.read(&psx());
+        let remove = |name: &str| places.remove_media(&psx(), &games[&at("roms/psx").join(format!("{name}.cue"))], &settings);
+        assert_eq!((remove("both"), remove("own"), remove("es"), remove("none")), (2, 1, 1, 0));
+        assert!(at("own/psx/media/found once.png").exists());
+    }
+
+    #[test]
+    fn artwork_alone_does_not_mean_emulationstation() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("gamelists/psx")).unwrap();
+        assert!(!used_by_es(tmp.path()));
+        fs::write(tmp.path().join("es_settings.cfg"), "").unwrap();
+        assert!(used_by_es(tmp.path()));
     }
 
     #[test]
