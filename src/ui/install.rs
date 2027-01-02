@@ -18,6 +18,7 @@ use super::details::{Confirm, DIALOG_PADDING, DIALOG_WIDTH};
 use super::nav::{self, HeaderItem};
 use super::root::RootView;
 use super::scale::px;
+use crate::config;
 use crate::cores;
 use crate::download::Error;
 use crate::emulators::Core;
@@ -124,7 +125,7 @@ impl RootView {
             let result = cx
                 .background_spawn(async move {
                     let folders = Folders::of_user().map_err(|err| Error::Other(err.to_string()))?;
-                    cores::install(core, &folders, &cancel, &|done, total| *progress.lock().unwrap() = (done, total))
+                    cores::install(core, &folders, &config::bios_dir(), &cancel, &|done, total| *progress.lock().unwrap() = (done, total))
                 })
                 .await;
             this.update_in(cx, |this, window, cx| this.download_done(core, result.map(drop), window, cx)).ok();
@@ -144,10 +145,8 @@ impl RootView {
                 });
                 match game {
                     Some((_, entry)) => self.run_game(&entry, window, cx),
-                    None => window.push_notification(
-                        Notification::success("Games that use it can be played now.").title(format!("Installed {}", core.name)),
-                        cx,
-                    ),
+                    // Not that its games can be played: they may need a BIOS file.
+                    None => window.push_notification(Notification::success(format!("Installed {}", core.name)), cx),
                 }
             }
             Err(Error::Cancelled) => {}
@@ -269,7 +268,7 @@ fn confirm_download(
     let size = Arc::new(Mutex::new(SharedString::from("Checking the download size…")));
     let found = size.clone();
     cx.spawn_in(window, async move |_, cx| {
-        let result = cx.background_spawn(async move { cores::find(core, &AtomicBool::new(false)) }).await;
+        let result = cx.background_spawn(async move { cores::find(core, &config::bios_dir(), &AtomicBool::new(false)) }).await;
         *found.lock().unwrap() = match result {
             Ok(available) => match available.size {
                 Some(size) => format!("Download size: {}, from libretro's server.", format_size(size)).into(),

@@ -258,6 +258,17 @@ const CHANNELF_BIOS_2: Requirement = bios(
     &[file("sl31254.bin", None, &["da98f4bb3242ab80d76629021bb27585"])],
 );
 
+/// The `coleco.rom` many people have is the same file, and works too.
+const COLECO_BIOS: Requirement = bios(
+    "ColecoVision BIOS",
+    &["coleco"],
+    Need::Required,
+    &[
+        file("colecovision.rom", None, &["2c66f5911e5b42b8ebe113403548eee7"]),
+        file("coleco.rom", None, &["2c66f5911e5b42b8ebe113403548eee7"]),
+    ],
+);
+
 const fn emu(core: &'static str, name: &'static str, needs: &'static [Requirement]) -> Emulator {
     Emulator { core, name, needs }
 }
@@ -288,6 +299,7 @@ pub const EMULATORS: &[Emulator] = &[
     emu("prosystem", "ProSystem", &[ATARI7800_BIOS]),
     emu("atari800", "Atari800", &[ATARI5200_BIOS]),
     emu("freechaf", "FreeChaF", &[CHANNELF_BIOS_1, CHANNELF_BIOS_2]),
+    emu("gearcoleco", "Gearcoleco", &[COLECO_BIOS]),
 ];
 
 pub fn emulator(core: &str) -> Option<&'static Emulator> {

@@ -98,7 +98,9 @@ const BY_SYSTEM: &[(&str, &[&str])] = &[
     ("atari800", &["atari800"]),
     ("atarilynx", &["handy", "mednafen_lynx"]),
     ("channelf", &["freechaf"]),
-    ("coleco", &["bluemsx", "gearcoleco"]),
+    // Not blueMSX: it needs a folder of system files of its own, which has
+    // ColecoVision's copyrighted BIOS in it. Gearcoleco needs just the BIOS.
+    ("coleco", &["gearcoleco"]),
     ("dreamcast", &["flycast"]),
     ("fba", &["fbneo"]),
     ("fds", &["nestopia", "fceumm", "mesen"]),
@@ -143,7 +145,7 @@ pub fn for_system(system: &str) -> impl Iterator<Item = &'static Core> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{bios, systems};
+    use crate::{bios, support, systems};
     use std::collections::HashSet;
 
     #[test]
@@ -201,14 +203,14 @@ mod tests {
         // libretro lists no BIOS files for these, or only ones for clones
         // and add-ons.
         const NO_BIOS: &[&str] = &["cap32", "fuse", "mednafen_ngp", "mupen64plus_next", "snes9x", "stella", "vecx"];
-        // These need support files that aren't BIOS files (#92).
-        const SUPPORT_FILES: &[&str] = &["bluemsx", "dolphin", "ppsspp"];
         // Any of many PS2 BIOS files, which `bios` can't describe yet (#93).
         const NOT_YET: &[&str] = &["pcsx2"];
         for system in systems::SYSTEMS {
             let core = for_system(system.id).next().unwrap();
             let known = bios::emulator(core.id).is_some()
-                || [NO_BIOS, SUPPORT_FILES, NOT_YET].iter().any(|list| list.contains(&core.id));
+                // Their free replacements are downloaded with them.
+                || support::for_core(core.id).is_some()
+                || [NO_BIOS, NOT_YET].iter().any(|list| list.contains(&core.id));
             assert!(known, "{}: look up which BIOS files {} needs", system.id, core.id);
         }
     }

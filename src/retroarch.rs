@@ -39,7 +39,7 @@ const MENU_ASSETS: &str = "/usr/share/libretro/assets";
 /// swapped (`letters` in `assets/controllers`).
 #[rustfmt::skip]
 const BY_POSITION: &[&str] = &[
-    "arcade", "dreamcast", "fba", "mame-libretro", "megadrive", "n64", "neogeo",
+    "arcade", "coleco", "dreamcast", "fba", "mame-libretro", "megadrive", "n64", "neogeo",
     "ngp", "ngpc", "ps2", "psp", "psx", "sega32x", "segacd",
 ];
 

@@ -18,6 +18,7 @@ mod library;
 mod retroarch;
 mod scraper;
 mod skyscraper_setup;
+mod support;
 mod systems;
 mod theme;
 mod ui;

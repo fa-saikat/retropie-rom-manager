@@ -27,7 +27,7 @@ use std::process::{Child, Command, Stdio};
 use crate::emulators::{self, Core};
 use crate::installs::Folders;
 use crate::systems::SystemDef;
-use crate::{assets, config, retroarch};
+use crate::{assets, config, retroarch, support};
 
 const RETROPIE: &str = "/opt/retropie";
 
@@ -41,6 +41,8 @@ struct Places {
     configs: PathBuf,
     /// `PATH`, for RetroArch.
     path: OsString,
+    /// The BIOS folder, which also has the files some cores need.
+    bios: PathBuf,
 }
 
 impl Places {
@@ -54,6 +56,7 @@ impl Places {
             configs: custom.map(PathBuf::from).unwrap_or_else(|| retropie.join("configs")),
             retropie,
             path: std::env::var_os("PATH").unwrap_or_default(),
+            bios: config::bios_dir(),
         })
     }
 
@@ -66,9 +69,10 @@ impl Places {
             .find(|file| fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
     }
 
-    /// The file of a core ROM Manager installed.
+    /// The file of a core ROM Manager installed. One whose support files
+    /// are gone counts as missing, so installing it again brings them back.
     fn own_core(&self, core: &Core) -> Option<PathBuf> {
-        Some(self.folders.core(core.id)).filter(|file| file.is_file())
+        Some(self.folders.core(core.id)).filter(|file| file.is_file() && support::is_complete(core.id, &self.bios))
     }
 
     /// The file of a core RetroPie installed, each of which has a folder of
@@ -357,12 +361,13 @@ pub fn start(system: &SystemDef, rom: &Path) -> Result<Running> {
 }
 
 /// Last few lines of a run's output, for an error message: the errors if
-/// RetroArch marked any, or else whatever came last.
+/// RetroArch or the core marked any, or else whatever came last.
 pub fn log_tail(log: &Path, lines: usize) -> String {
     // A game's title in the output can be in any encoding.
     let text = fs::read(log).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
-    let mut all: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("[ERROR]")).map(str::trim).collect();
+    let error = |l| str::strip_prefix(l, "[ERROR]").or_else(|| l.strip_prefix("[libretro ERROR]"));
+    let mut all: Vec<&str> = text.lines().filter_map(error).map(str::trim).collect();
     if all.is_empty() {
         all = text.lines().filter(|l| !l.trim().is_empty()).collect();
     }
@@ -431,6 +436,7 @@ default = "lr-snes9x"
                 configs: retropie.join("configs"),
                 retropie,
                 path: root.path().join("bin").into(),
+                bios: root.path().join("BIOS"),
             };
             Self { root, places }
         }
@@ -581,6 +587,15 @@ default = "lr-snes9x"
     }
 
     #[test]
+    fn a_core_without_its_support_files_is_missing() {
+        let m = Machine::new().retroarch().own("ppsspp");
+        let psp = systems::by_id("psp").unwrap();
+        assert_eq!(pick(psp, None, &m.places).unwrap_err().core.unwrap().id, "ppsspp");
+        m.add(&m.places.bios.join("PPSSPP/ppge_atlas.zim"));
+        assert!(pick(psp, None, &m.places).is_ok());
+    }
+
+    #[test]
     fn finds_retroarch() {
         let m = Machine::new();
         assert_eq!(m.places.retroarch(), None);
@@ -612,6 +627,8 @@ default = "lr-snes9x"
         let log = tmp.path().join("run.log");
         fs::write(&log, b"[INFO] Title: \xff\n[ERROR] [Content]: Could not read it\n[INFO] Unloading core..\n").unwrap();
         assert_eq!(log_tail(&log, 6), "[Content]: Could not read it");
+        fs::write(&log, "[libretro ERROR] BIOS missing.\n[libretro INFO] x\n[ERROR] [Content]: Failed\n").unwrap();
+        assert_eq!(log_tail(&log, 6), "BIOS missing.\n[Content]: Failed");
         fs::write(&log, "one\n\ntwo\nthree\n").unwrap();
         assert_eq!(log_tail(&log, 2), "two\nthree");
         assert_eq!(log_tail(&tmp.path().join("none"), 2), "");
