@@ -232,6 +232,9 @@ impl Client {
                 }
             }
         }
+        // Closing the file isn't enough: a program being started just now
+        // has a copy of it, and with that the lock.
+        let _ = file.unlock();
         result
     }
 
