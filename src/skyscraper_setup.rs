@@ -135,7 +135,7 @@ pub fn retropie_setup_script() -> Option<PathBuf> {
     script.is_file().then_some(script)
 }
 
-fn on_path(program: &str) -> bool {
+pub fn on_path(program: &str) -> bool {
     std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
         .unwrap_or(false)

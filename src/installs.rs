@@ -9,6 +9,8 @@
 //! - `~/.local/share/retropie-rom-manager/emulators/<name>/<version>/`:
 //!   other programs
 //! - `~/.local/share/retropie-rom-manager/installed.json`: the record
+//! - `~/.local/share/retropie-rom-manager/artwork/<system>/`: artwork and
+//!   game details, when there's no EmulationStation to share them with
 //! - `~/.config/retropie-rom-manager/retroarch/`: RetroArch's settings
 //! - `~/.cache/retropie-rom-manager/downloads/`: unfinished downloads
 //!
@@ -60,6 +62,11 @@ impl Folders {
     /// Where version `version` of the program `name` goes.
     pub fn program(&self, name: &str, version: &str) -> PathBuf {
         self.data.join("emulators").join(name).join(version)
+    }
+
+    /// Scraped artwork and game details, by system.
+    pub fn artwork(&self) -> PathBuf {
+        self.data.join("artwork")
     }
 
     /// RetroArch's config, core options and controller remaps.
@@ -217,6 +224,7 @@ mod tests {
         let f = folders(root);
         assert_eq!(f.core("snes9x"), root.join("data/cores/snes9x_libretro.so"));
         assert_eq!(f.program("pcsx2", "2.8.2"), root.join("data/emulators/pcsx2/2.8.2"));
+        assert_eq!(f.artwork(), root.join("data/artwork"));
         assert_eq!(f.retroarch(), root.join("config/retroarch"));
         assert_eq!(f.downloads(), root.join("cache/downloads"));
         assert_eq!(f.record(), root.join("data/installed.json"));

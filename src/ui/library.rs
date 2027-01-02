@@ -644,7 +644,11 @@ impl RootView {
             theme::accent(self.selected.accent),
             Icon::new(IconName::ImageDown),
             format!("{} without artwork", plural(missing, "game")),
-            "Scrape them to get box art and descriptions here and in EmulationStation.",
+            if self.shares_art {
+                "Scrape them to get box art and descriptions here and in EmulationStation."
+            } else {
+                "Scrape them to get box art and descriptions."
+            },
             ring(
                 Button::new("scrape-missing")
                     .primary()

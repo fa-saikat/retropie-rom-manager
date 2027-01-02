@@ -170,6 +170,8 @@ pub struct RootView {
     pub(super) retropie_setup: bool,
     pub(super) setup: Option<SetupJob>,
     pub(super) es_running: bool,
+    /// New artwork also shows in EmulationStation.
+    pub(super) shares_art: bool,
     pub(super) view_mode: ViewMode,
     pub(super) search: Entity<InputState>,
     pub(super) query: String,
@@ -251,6 +253,7 @@ impl RootView {
             retropie_setup: false,
             setup: None,
             es_running: false,
+            shares_art: false,
             view_mode: ViewMode::Grid,
             search,
             query: String::new(),
@@ -378,6 +381,7 @@ impl RootView {
         self.skyscraper_installed = scraper::skyscraper_binary().is_some();
         self.retropie_setup = skyscraper_setup::retropie_setup_script().is_some();
         self.es_running = scraper::emulationstation_running();
+        self.shares_art = scraper::shares_with_emulationstation();
         self.check_emulators();
         let listed = libraries.into_iter().filter(|(s, _)| self.is_enabled(s)).collect();
         self.audit(listed, cx);
