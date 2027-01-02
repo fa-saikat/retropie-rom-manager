@@ -19,6 +19,7 @@ use std::time::SystemTime;
 use crate::download::{self, Checksum, Client, Error, OnProgress};
 use crate::emulators::Core;
 use crate::installs::{Folders, Installed, Kind, Record};
+use crate::support::{self, Support};
 
 const SERVER: &str = "https://buildbot.libretro.com/nightly/linux/x86_64/latest";
 
@@ -28,7 +29,8 @@ pub struct Available {
     pub core: &'static Core,
     /// The day it was built: `2026-12-30`.
     pub date: String,
-    /// Size of the download in bytes, if the server says.
+    /// Size of the download in bytes, with the support files that aren't
+    /// there yet, if the server says.
     pub size: Option<u64>,
     /// Of the core itself, not of the zip it's in.
     crc: u32,
@@ -36,24 +38,33 @@ pub struct Available {
 
 /// Look `core` up on the server, to show its size or to see whether it's
 /// newer. `Error::NotFound` if the server doesn't have it.
-pub fn find(core: &'static Core, cancel: &AtomicBool) -> Result<Available, Error> {
-    Server::libretro().find(core, cancel)
+pub fn find(core: &'static Core, bios: &Path, cancel: &AtomicBool) -> Result<Available, Error> {
+    Server::libretro().find(core, bios, cancel)
 }
 
-/// Download `core` and install it for this user, in place of an older one.
-/// If anything fails, the older one stays.
-pub fn install(core: &'static Core, folders: &Folders, cancel: &AtomicBool, on_progress: OnProgress) -> Result<Installed, Error> {
-    Server::libretro().install(core, folders, cancel, on_progress)
+/// Download `core` and install it for this user, in place of an older one,
+/// with the support files it needs in the BIOS folder `bios`. If anything
+/// fails, the older one stays.
+pub fn install(
+    core: &'static Core,
+    folders: &Folders,
+    bios: &Path,
+    cancel: &AtomicBool,
+    on_progress: OnProgress,
+) -> Result<Installed, Error> {
+    Server::libretro().install_all(core, folders, bios, cancel, on_progress)
 }
 
 struct Server {
     url: String,
+    /// Where the support files are.
+    support: String,
     client: Client,
 }
 
 impl Server {
     fn libretro() -> Self {
-        Self { url: SERVER.into(), client: Client::https() }
+        Self { url: SERVER.into(), support: support::SERVER.into(), client: Client::https() }
     }
 
     fn zip_url(&self, core: &Core) -> String {
@@ -71,10 +82,37 @@ impl Server {
         in_index(&self.client.text(&url, cancel)?, core.id).ok_or(Error::NotFound)
     }
 
-    fn find(&self, core: &'static Core, cancel: &AtomicBool) -> Result<Available, Error> {
+    fn find(&self, core: &'static Core, bios: &Path, cancel: &AtomicBool) -> Result<Available, Error> {
         let (date, crc) = self.listed(core, false, cancel)?;
-        let size = self.client.size(&self.zip_url(core), cancel)?;
+        let mut size = self.client.size(&self.zip_url(core), cancel)?;
+        if let Some(support) = self.needed_support(core, bios) {
+            size = size.zip(support.size(&self.client, &self.support, cancel)?).map(|(a, b)| a + b);
+        }
         Ok(Available { core, date, size, crc })
+    }
+
+    fn needed_support(&self, core: &Core, bios: &Path) -> Option<&'static Support> {
+        support::for_core(core.id).filter(|_| !support::is_complete(core.id, bios))
+    }
+
+    /// The support files, then the core, so a core that's there has them.
+    /// The progress counts both as one download.
+    fn install_all(
+        &self,
+        core: &'static Core,
+        folders: &Folders,
+        bios: &Path,
+        cancel: &AtomicBool,
+        on_progress: OnProgress,
+    ) -> Result<Installed, Error> {
+        let Some(support) = self.needed_support(core, bios) else {
+            return self.install(core, folders, cancel, on_progress);
+        };
+        let first = support.size(&self.client, &self.support, cancel)?;
+        let second = self.client.size(&self.zip_url(core), cancel)?;
+        let total = first.zip(second).map(|(a, b)| a + b);
+        support.install(&self.client, &self.support, bios, &folders.downloads(), cancel, &|done, _| on_progress(done, total))?;
+        self.install(core, folders, cancel, &|done, _| on_progress(first.unwrap_or(0) + done, total))
     }
 
     fn install(&self, core: &'static Core, folders: &Folders, cancel: &AtomicBool, on_progress: OnProgress) -> Result<Installed, Error> {
@@ -182,7 +220,7 @@ mod tests {
                     }
                 }
             });
-            Self { files, server: Server { url, client: Client::for_tests() } }
+            Self { files, server: Server { support: format!("{url}/system"), url, client: Client::for_tests() } }
         }
 
         fn put(&self, path: &str, contents: impl Into<Vec<u8>>) {
@@ -280,7 +318,7 @@ mod tests {
     #[test]
     fn finds_what_the_server_has() {
         let fake = Fake::new();
-        let find = |core| fake.server.find(core, &AtomicBool::new(false));
+        let find = |core| fake.server.find(core, Path::new("/none"), &AtomicBool::new(false));
         fake.snes9x("2026-12-30", b"x", 0xab);
         let found = find(snes9x()).unwrap();
         assert_eq!((found.date.as_str(), found.crc), ("2026-12-30", 0xab));
@@ -292,6 +330,48 @@ mod tests {
         fake.files.lock().unwrap().remove("/snes9x_libretro.so.zip");
         assert!(matches!(fake.install(&folders), Err(Error::NotFound)), "listed but gone");
         assert_eq!(on_disk(&folders), None);
+    }
+
+    #[test]
+    fn installs_support_files_with_the_core() {
+        let (tmp, fake) = (tempfile::tempdir().unwrap(), Fake::new());
+        let (folders, bios) = (Folders::in_dir(tmp.path()), tmp.path().join("BIOS"));
+        let ppsspp = emulators::core("ppsspp").unwrap();
+        let core = elf(62, "ppsspp");
+        fake.put("/.index-extended", format!("2026-12-30 {:08x} ppsspp_libretro.so.zip", crc32fast::hash(&core)));
+        fake.put("/ppsspp_libretro.so.zip", zipped("ppsspp_libretro.so", &core));
+        let seen = Mutex::new(Vec::new());
+        let install = || {
+            let on_progress = |done, total| seen.lock().unwrap().push((done, total));
+            fake.server.install_all(ppsspp, &folders, &bios, &AtomicBool::new(false), &on_progress)
+        };
+
+        // Without its support files the core isn't installed either.
+        assert!(matches!(install(), Err(Error::NotFound)));
+        fake.put("/system/PPSSPP.zip", zipped("PPSSPP/compat.ini", b"new"));
+        assert!(matches!(install(), Err(Error::Damaged)), "the last file isn't in it");
+        assert!(!folders.core("ppsspp").exists() && !bios.join("PPSSPP").exists());
+
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in ["PPSSPP/ppge_atlas.zim", "PPSSPP/compat.ini", "PPSSPP/lang/en_US.ini", "stray.rom"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"new").unwrap();
+        }
+        let zip = zip.finish().unwrap().into_inner();
+        let size = zip.len() as u64 + zipped("ppsspp_libretro.so", &core).len() as u64;
+        fake.put("/system/PPSSPP.zip", zip);
+        assert_eq!(fake.server.find(ppsspp, &bios, &AtomicBool::new(false)).unwrap().size, Some(size));
+        fs::create_dir_all(bios.join("PPSSPP")).unwrap();
+        fs::write(bios.join("PPSSPP/compat.ini"), "the user's").unwrap();
+        seen.lock().unwrap().clear();
+        install().unwrap();
+        assert!(folders.core("ppsspp").is_file() && support::is_complete("ppsspp", &bios));
+        assert_eq!(fs::read(bios.join("PPSSPP/compat.ini")).unwrap(), b"the user's");
+        assert!(bios.join("PPSSPP/lang/en_US.ini").is_file());
+        assert_eq!(fs::read_dir(&bios).unwrap().count(), 1, "nothing else");
+        let seen = seen.lock().unwrap();
+        assert!(seen.is_sorted() && seen.iter().all(|(_, total)| *total == Some(size)));
+        assert_eq!(seen.last().unwrap().0, size);
     }
 
     #[test]
