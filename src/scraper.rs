@@ -3,10 +3,9 @@
 //!
 //! Why Skyscraper instead of calling ScreenScraper / TheGamesDB directly:
 //! both APIs require developer credentials issued to the calling app, and
-//! Skyscraper already ships its own. It's an official RetroPie package
-//! (RetroPie-Setup → Manage packages → opt → skyscraper), so on a RetroPie
-//! box it's one install away, and running it here gives byte-for-byte the
-//! same result as scraping from the RetroPie menu.
+//! Skyscraper already ships its own. It's an official RetroPie package, so
+//! running it here gives byte-for-byte the same result as scraping from the
+//! RetroPie menu. `skyscraper_setup` installs it, with or without RetroPie.
 //!
 //! The flow mirrors RetroPie-Setup's `scriptmodules/supplementary/skyscraper.sh`:
 //!
@@ -28,7 +27,9 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::installs::Folders;
 use crate::library::{self, GameEntry};
+use crate::skyscraper_setup;
 use crate::systems::SystemDef;
 
 const RETROPIE_SKYSCRAPER_CFG: &str = "/opt/retropie/configs/all/skyscraper.cfg";
@@ -108,7 +109,8 @@ pub fn load_settings() -> ScraperSettings {
         .unwrap_or_default()
 }
 
-/// Where RetroPie installs Skyscraper, falling back to `$PATH`.
+/// RetroPie's Skyscraper, or the distribution's on `$PATH`, or else the one
+/// ROM Manager downloaded. That's last because nothing updates it.
 pub fn skyscraper_binary() -> Option<PathBuf> {
     let known = [
         PathBuf::from("/usr/local/bin/Skyscraper"),
@@ -117,7 +119,11 @@ pub fn skyscraper_binary() -> Option<PathBuf> {
     let on_path = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).map(|d| d.join("Skyscraper")).collect::<Vec<_>>())
         .unwrap_or_default();
-    known.into_iter().chain(on_path).find(|p| p.is_file())
+    known
+        .into_iter()
+        .chain(on_path)
+        .find(|p| p.is_file())
+        .or_else(|| skyscraper_setup::own_copy(&Folders::of_user().ok()?))
 }
 
 /// `~/.emulationstation` — on RetroPie a symlink to
@@ -346,7 +352,7 @@ pub fn scrape(
     progress: &dyn Fn(usize, usize),
 ) -> Result<ScrapeReport> {
     let bin = skyscraper_binary().ok_or_else(|| {
-        anyhow!("Skyscraper isn't installed — add it from RetroPie-Setup → Manage packages → opt → skyscraper")
+        anyhow!("Skyscraper isn't installed")
     })?;
     let settings = load_settings();
 

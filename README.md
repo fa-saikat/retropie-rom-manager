@@ -80,7 +80,7 @@ Also:
 - **Box art and metadata from [Skyscraper](https://github.com/Gemba/skyscraper)**,
   the scraper RetroPie ships, using your existing `skyscraper.cfg`.
   EmulationStation shows the art straight away. If Skyscraper is missing, the
-  app offers to install it through RetroPie-Setup. You don't need any API keys.
+  app offers to install it. You don't need any API keys.
 - **A details panel for every game**: description, developer, publisher,
   genre, rating, which media types were saved, and every file on disk with its
   size.
@@ -236,11 +236,15 @@ EmulationStation overwrites `gamelist.xml` when it quits. While it's running,
 the app only fills the cache and tells you to quit EmulationStation and scrape
 again.
 
-Installing Skyscraper runs `retropie_packages.sh skyscraper _auto_` from
-`~/RetroPie-Setup` and streams its output into the window. It only starts when
-you click it. It uses `sudo` when that works without a password (the RetroPie
-default) and otherwise `pkexec`. Either way it installs for your user, not
-root.
+If Skyscraper is missing, the app offers to install it. Without RetroPie-Setup
+it downloads the version its developers publish on GitHub, checks it and
+unpacks it in `~/.local/share/retropie-rom-manager`. That needs no password. A
+Skyscraper from RetroPie or your distribution is used first.
+
+With RetroPie-Setup it runs `retropie_packages.sh skyscraper _auto_` from
+`~/RetroPie-Setup` and streams the output into the window. It uses `sudo` when
+that works without a password (the RetroPie default) and otherwise `pkexec`.
+Either way it installs for your user, not root.
 
 ### Supported systems
 

@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use crate::download::{self, Checksum, Client, Error, OnProgress};
+use crate::download::{self, sha256, Checksum, Client, Error, OnProgress};
 
 /// The files one core needs.
 #[derive(Debug)]
@@ -192,11 +192,6 @@ fn files_in(root: &Path, folder: &Path) -> Result<Vec<PathBuf>, Error> {
 /// For a URL. The paths only have spaces and plus signs to escape.
 fn escaped(path: &str) -> String {
     path.replace(' ', "%20").replace('+', "%2B")
-}
-
-/// The bytes of a SHA-256 in hexadecimal. The table's are checked by a test.
-fn sha256(hex: &str) -> [u8; 32] {
-    std::array::from_fn(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).expect("a SHA-256"))
 }
 
 #[cfg(test)]

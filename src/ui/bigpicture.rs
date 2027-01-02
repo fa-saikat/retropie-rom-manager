@@ -271,7 +271,7 @@ impl RootView {
             return;
         }
         if let Some(job) = self.downloading_needed() {
-            install::confirm_stop_download(job.core, window, cx);
+            install::confirm_stop_download(job.target.name(), window, cx);
             return;
         }
         if self.misplaced_as(&entry).is_some() {

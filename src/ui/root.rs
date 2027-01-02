@@ -157,7 +157,7 @@ pub struct RootView {
     /// What the selected system needs before its games can run.
     pub(super) missing: Option<launch::Missing>,
     /// An emulator being downloaded (#97).
-    pub(super) emulator_job: Option<super::install::EmulatorJob>,
+    pub(super) download_job: Option<super::install::DownloadJob>,
     pub(super) running: Option<RunningGame>,
     pub(super) games: Vec<GameEntry>,
     /// Scraped metadata for `selected`, keyed by ROM path (from gamelist.xml).
@@ -166,8 +166,8 @@ pub struct RootView {
     pub(super) counts: HashMap<&'static str, usize>,
     pub(super) settings: ScraperSettings,
     pub(super) skyscraper_installed: bool,
-    /// RetroPie-Setup is present, so the app can install Skyscraper itself.
-    pub(super) can_install_skyscraper: bool,
+    /// RetroPie-Setup is present, so Skyscraper is installed with that.
+    pub(super) retropie_setup: bool,
     pub(super) setup: Option<SetupJob>,
     pub(super) es_running: bool,
     pub(super) view_mode: ViewMode,
@@ -241,14 +241,14 @@ impl RootView {
             saved: startup.saved,
             runnable: HashSet::new(),
             missing: None,
-            emulator_job: None,
+            download_job: None,
             running: None,
             games: Vec::new(),
             gamelist: HashMap::new(),
             counts: HashMap::new(),
             settings: ScraperSettings::default(),
             skyscraper_installed: false,
-            can_install_skyscraper: false,
+            retropie_setup: false,
             setup: None,
             es_running: false,
             view_mode: ViewMode::Grid,
@@ -327,7 +327,7 @@ impl RootView {
             Some("add-bios") => self.open_browser(Purpose::Bios, window, cx),
             Some("bios-list") => self.open_bios_list(window, cx),
             Some("get-emulator") => self.offer_emulator(None, window, cx),
-            Some("install-skyscraper") => super::details::confirm_install_skyscraper(window, cx),
+            Some("install-skyscraper") => super::details::confirm_install_skyscraper(self, window, cx),
             Some("add-system") => self.open_emulators(window, cx),
             Some("remove-system") => super::details::confirm_remove_system(self.selected, window, cx),
             Some("move") => super::details::confirm_move_misplaced(self, window, cx),
@@ -376,7 +376,7 @@ impl RootView {
         self.gamelist = scraper::read_gamelist(self.selected);
         self.settings = scraper::load_settings();
         self.skyscraper_installed = scraper::skyscraper_binary().is_some();
-        self.can_install_skyscraper = skyscraper_setup::retropie_setup_script().is_some();
+        self.retropie_setup = skyscraper_setup::retropie_setup_script().is_some();
         self.es_running = scraper::emulationstation_running();
         self.check_emulators();
         let listed = libraries.into_iter().filter(|(s, _)| self.is_enabled(s)).collect();
@@ -784,12 +784,7 @@ impl RootView {
             return;
         }
         if !self.skyscraper_installed {
-            window.push_notification(
-                Notification::warning("Add it from RetroPie-Setup → Manage packages → opt → skyscraper.")
-                    .title("Skyscraper isn't installed"),
-                cx,
-            );
-            return;
+            return super::details::confirm_install_skyscraper(self, window, cx);
         }
         let system = self.selected;
         let total = if roms.is_empty() { self.games.len() } else { roms.len() };
@@ -866,9 +861,22 @@ impl RootView {
     // Installing Skyscraper
     // -----------------------------------------------------------------------
 
-    /// Run RetroPie-Setup's Skyscraper install in the background, streaming
-    /// its output into the notice, then scrape whatever still lacks art.
+    /// Skyscraper was just installed: scrape whatever still lacks art.
+    pub(super) fn skyscraper_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh(cx);
+        window.push_notification(
+            Notification::success("Fetching artwork for games that don't have any yet.").title("Skyscraper installed"),
+            cx,
+        );
+        self.scrape_unscraped(window, cx);
+    }
+
+    /// Download Skyscraper, or with RetroPie-Setup, run its install in the
+    /// background, streaming its output into the notice.
     pub(super) fn install_skyscraper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.retropie_setup {
+            return self.download_skyscraper(window, cx);
+        }
         if self.setup.is_some() {
             return;
         }
@@ -907,14 +915,7 @@ impl RootView {
                 this.setup = None;
                 this.refresh(cx);
                 match result {
-                    Ok(()) => {
-                        window.push_notification(
-                            Notification::success("Fetching artwork for games that don't have any yet.")
-                                .title("Skyscraper installed"),
-                            cx,
-                        );
-                        this.scrape_unscraped(window, cx);
-                    }
+                    Ok(()) => this.skyscraper_ready(window, cx),
                     Err(err) => window.push_notification(
                         Notification::error(err.to_string())
                             .title("Couldn't install Skyscraper")

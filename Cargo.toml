@@ -77,8 +77,9 @@ priority = "optional"
 # dpkg-shlibdeps against the binary picks up GPUI's X11/Wayland/fontconfig deps.
 depends = "$auto"
 # udisks2 mounts USB drives picked in the Add ROM browser. RetroArch runs the
-# emulators. Only recommended, because RetroPie has its own copy.
-recommends = "udisks2, retroarch"
+# emulators. Only recommended, because RetroPie has its own copy. libopengl0 is
+# for the Skyscraper the app downloads.
+recommends = "udisks2, retroarch, libopengl0"
 maintainer-scripts = "packaging/DEBIAN"
 changelog = "packaging/changelog"
 assets = [

@@ -1,6 +1,6 @@
 //! Getting the emulator a system needs, from inside the app (#97): the
 //! offer on the system page and on Play, the download's progress row, and
-//! starting the game once it's done.
+//! starting the game once it's done. Skyscraper downloads the same way (#95).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -24,12 +24,35 @@ use crate::download::Error;
 use crate::emulators::Core;
 use crate::installs::Folders;
 use crate::library::{format_size, GameEntry};
+use crate::skyscraper_setup;
 use crate::systems::SystemDef;
 use crate::theme;
 
-/// An emulator being downloaded. There's one at a time.
-pub struct EmulatorJob {
-    pub core: &'static Core,
+#[derive(Clone, Copy)]
+pub(super) enum Target {
+    Emulator(&'static Core),
+    Skyscraper,
+}
+
+impl Target {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Target::Emulator(core) => core.name,
+            Target::Skyscraper => "Skyscraper",
+        }
+    }
+
+    fn server(self) -> &'static str {
+        match self {
+            Target::Emulator(_) => "libretro's server",
+            Target::Skyscraper => "GitHub",
+        }
+    }
+}
+
+/// An emulator or Skyscraper being downloaded. There's one at a time.
+pub struct DownloadJob {
+    pub(super) target: Target,
     /// Bytes so far, and the total if the server said.
     progress: Arc<Mutex<(u64, Option<u64>)>>,
     cancel: Arc<AtomicBool>,
@@ -37,7 +60,7 @@ pub struct EmulatorJob {
     then: Option<(&'static SystemDef, GameEntry)>,
 }
 
-impl EmulatorJob {
+impl DownloadJob {
     /// None until the size is known.
     pub(super) fn percent(&self) -> Option<u32> {
         percent(*self.progress.lock().unwrap())
@@ -66,9 +89,13 @@ impl RootView {
     }
 
     /// The emulator the selected system needs is the one being downloaded.
-    pub(super) fn downloading_needed(&self) -> Option<&EmulatorJob> {
+    pub(super) fn downloading_needed(&self) -> Option<&DownloadJob> {
         let needed = self.needed_core()?;
-        self.emulator_job.as_ref().filter(|job| job.core.id == needed.id)
+        self.download_job.as_ref().filter(|job| matches!(job.target, Target::Emulator(core) if core.id == needed.id))
+    }
+
+    pub(super) fn downloading_skyscraper(&self) -> bool {
+        self.download_job.as_ref().is_some_and(|job| matches!(job.target, Target::Skyscraper))
     }
 
     /// Nothing can run the selected system's games: say what's missing, or
@@ -83,8 +110,8 @@ impl RootView {
             return;
         };
         let system = self.selected;
-        if let Some(job) = &mut self.emulator_job {
-            let same = job.core.id == core.id;
+        let same = self.downloading_needed().is_some();
+        if let Some(job) = &mut self.download_job {
             let text = match &then {
                 Some(entry) if same => format!("{} starts when it's done.", entry.title_and_tags().0),
                 _ if same => "You can keep using the app meanwhile.".to_string(),
@@ -93,29 +120,40 @@ impl RootView {
             if let Some(entry) = then.filter(|_| same) {
                 job.then = Some((system, entry));
             }
-            let title = format!("{} is still downloading", job.core.name);
+            let title = format!("{} is still downloading", job.target.name());
             window.push_notification(Notification::info(text).title(title), cx);
             return;
         }
         confirm_download(system, core, then, window, cx);
     }
 
-    /// Download and install `core` in the background.
-    fn download_emulator(
+    /// Download Skyscraper, then scrape whatever still lacks art.
+    pub(super) fn download_skyscraper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(job) = &self.download_job {
+            let note = match job.target {
+                Target::Skyscraper => Notification::info("You can keep using the app meanwhile."),
+                Target::Emulator(_) => Notification::info("Skyscraper can be downloaded after that."),
+            };
+            window.push_notification(note.title(format!("{} is still downloading", job.target.name())), cx);
+            return;
+        }
+        self.start_download(Target::Skyscraper, None, window, cx);
+    }
+
+    /// Download and install `target` in the background.
+    fn start_download(
         &mut self,
-        system: &'static SystemDef,
-        core: &'static Core,
-        then: Option<GameEntry>,
+        target: Target,
+        then: Option<(&'static SystemDef, GameEntry)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.emulator_job.is_some() {
+        if self.download_job.is_some() {
             return;
         }
         let progress = Arc::new(Mutex::new((0, None)));
         let cancel = Arc::new(AtomicBool::new(false));
-        self.emulator_job =
-            Some(EmulatorJob { core, progress: progress.clone(), cancel: cancel.clone(), then: then.map(|entry| (system, entry)) });
+        self.download_job = Some(DownloadJob { target, progress: progress.clone(), cancel: cancel.clone(), then });
         // A game's details would cover the progress row and its Cancel.
         window.close_sheet(cx);
         self.poll_download(cx);
@@ -125,19 +163,26 @@ impl RootView {
             let result = cx
                 .background_spawn(async move {
                     let folders = Folders::of_user().map_err(|err| Error::Other(err.to_string()))?;
-                    cores::install(core, &folders, &config::bios_dir(), &cancel, &|done, total| *progress.lock().unwrap() = (done, total))
+                    let on_progress = |done, total| *progress.lock().unwrap() = (done, total);
+                    match target {
+                        Target::Emulator(core) => {
+                            cores::install(core, &folders, &config::bios_dir(), &cancel, &on_progress).map(drop)
+                        }
+                        Target::Skyscraper => skyscraper_setup::download(&folders, &cancel, &on_progress),
+                    }
                 })
                 .await;
-            this.update_in(cx, |this, window, cx| this.download_done(core, result.map(drop), window, cx)).ok();
+            this.update_in(cx, |this, window, cx| this.download_done(result, window, cx)).ok();
         })
         .detach();
     }
 
-    fn download_done(&mut self, core: &'static Core, result: Result<(), Error>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(job) = self.emulator_job.take() else { return };
+    fn download_done(&mut self, result: Result<(), Error>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(job) = self.download_job.take() else { return };
         self.check_emulators();
         cx.notify();
         match result {
+            Ok(()) if matches!(job.target, Target::Skyscraper) => self.skyscraper_ready(window, cx),
             Ok(()) => {
                 // Only if the user is still there, waiting for it.
                 let game = job.then.filter(|(system, _)| {
@@ -146,32 +191,32 @@ impl RootView {
                 match game {
                     Some((_, entry)) => self.run_game(&entry, window, cx),
                     // Not that its games can be played: they may need a BIOS file.
-                    None => window.push_notification(Notification::success(format!("Installed {}", core.name)), cx),
+                    None => window.push_notification(Notification::success(format!("Installed {}", job.target.name())), cx),
                 }
             }
             Err(Error::Cancelled) => {}
             Err(err) => window.push_notification(
-                Notification::error(err.to_string()).title(format!("Couldn't install {}", core.name)).autohide(false),
+                Notification::error(err.to_string()).title(format!("Couldn't install {}", job.target.name())).autohide(false),
                 cx,
             ),
         }
     }
 
     pub(super) fn cancel_download(&mut self, cx: &mut Context<Self>) {
-        if let Some(job) = &self.emulator_job {
+        if let Some(job) = &self.download_job {
             job.cancel.store(true, Ordering::Relaxed);
             cx.notify();
         }
     }
 
-    /// Redraw while an emulator downloads, when its row would change.
+    /// Redraw during a download, when its row would change.
     fn poll_download(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut last = None;
             loop {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
                 let running = this.update(cx, |this, cx| {
-                    let Some(job) = &this.emulator_job else { return false };
+                    let Some(job) = &this.download_job else { return false };
                     let now = *job.progress.lock().unwrap();
                     if last != Some(now) {
                         last = Some(now);
@@ -189,14 +234,14 @@ impl RootView {
 
     /// The download's row: a bar, how far it is, and Cancel.
     pub(super) fn render_download(&self, fullscreen: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let job = self.emulator_job.as_ref()?;
+        let job = self.download_job.as_ref()?;
         let tone = theme::accent(self.selected.accent);
         let (done, total) = *job.progress.lock().unwrap();
         let percent = percent((done, total));
         let what = match percent {
-            Some(100) => "Installing",
-            Some(_) => "From libretro's server",
-            None => "Contacting libretro's server",
+            Some(100) => "Installing".to_string(),
+            Some(_) => format!("From {}", job.target.server()),
+            None => format!("Contacting {}", job.target.server()),
         };
         let amount = match (total, percent) {
             (Some(total), Some(percent)) => format!("{} of {} · {percent}%", format_size(done), format_size(total)),
@@ -228,7 +273,7 @@ impl RootView {
         let t = cx.theme();
         let focused = self.focused_header(fullscreen) == Some(HeaderItem::CancelDownload);
         let cancel = nav::ringed(cancel, focused, t.radius, t.ring).into_any_element();
-        let lead = format!("Downloading {}", job.core.name);
+        let lead = format!("Downloading {}", job.target.name());
         Some(Self::notice_row_sized(tone, IconName::Download, lead, body, Some(cancel), fullscreen, cx))
     }
 
@@ -328,7 +373,9 @@ fn confirm_download(
                 "Not now",
                 Button::new("download-confirm").primary().label("Download"),
                 move |window, cx| {
-                    this.update(cx, |view, cx| view.download_emulator(system, core, then.clone(), window, cx)).ok();
+                    this.update(cx, |view, cx| {
+                        view.start_download(Target::Emulator(core), then.clone().map(|entry| (system, entry)), window, cx)
+                    }).ok();
                 },
                 window,
                 cx,
@@ -337,7 +384,7 @@ fn confirm_download(
 }
 
 /// Big Picture's way to cancel: pressing its Play button during a download.
-pub(super) fn confirm_stop_download(core: &'static Core, window: &mut Window, cx: &mut Context<RootView>) {
+pub(super) fn confirm_stop_download(name: &'static str, window: &mut Window, cx: &mut Context<RootView>) {
     let this = cx.entity().downgrade();
     let keys = Confirm::open(window, cx);
     window.open_alert_dialog(cx, move |alert: AlertDialog, window, cx| {
@@ -345,7 +392,7 @@ pub(super) fn confirm_stop_download(core: &'static Core, window: &mut Window, cx
         alert
             .width(px(DIALOG_WIDTH))
             .p(px(DIALOG_PADDING))
-            .title(format!("Stop downloading {}?", core.name))
+            .title(format!("Stop downloading {name}?"))
             .description("What's already here is kept, so the next try continues from there.")
             .footer(keys.footer(
                 "Keep downloading",
