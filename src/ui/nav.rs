@@ -648,7 +648,7 @@ impl RootView {
             return;
         }
         if let Some(entry) = self.focused_game() {
-            details::confirm_delete_dialog(self, entry, window, cx);
+            details::confirm_delete_dialog(entry, window, cx);
         } else if let Some(SideItem::System(system)) = self.focused_side(window.is_fullscreen()) {
             // The last system can't go, same as its hidden button.
             if self.enabled.len() > 1 {

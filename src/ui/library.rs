@@ -455,7 +455,7 @@ impl RootView {
     /// The notice's button, if the notice showing has one. Follows the same
     /// order as `render_notice`.
     pub(super) fn notice_action(&self) -> Option<NoticeAction> {
-        if self.setup.is_some() || self.running.is_some() {
+        if self.setup.is_some() || self.running.is_some() || self.missing_root.is_some() {
             return None;
         }
         if self.missing.is_some() && self.downloading_needed().is_none() {
@@ -536,6 +536,17 @@ impl RootView {
                 cx,
             ));
         }
+        // Otherwise the library looks as if its games were gone.
+        if let Some(root) = &self.missing_root {
+            return Some(Self::notice_row(
+                t.danger,
+                Icon::new(IconName::TriangleAlert),
+                "Your games folder isn't there".into(),
+                format!("{} is missing. If it's on another drive, connect it, then come back here.", crate::bios::tilde(root)),
+                None,
+                cx,
+            ));
+        }
         // Nothing here starts without an emulator, so this comes first.
         if let Some(notice) = self.render_missing(|button| ring(button.on_click(run())), cx) {
             return Some(notice);
@@ -563,8 +574,7 @@ impl RootView {
                     system.display_name, m.to.display_name
                 ),
                 _ => format!(
-                    "EmulationStation starts everything in roms/{} with the {} emulator, so {}. Move {} where {}{}, or delete {}.",
-                    system.folder,
+                    "Everything here starts with the {} emulator, so {}. Move {} where {}{}, or delete {}.",
                     system.display_name,
                     if one { "it won't run" } else { "they won't run" },
                     if one { "it" } else { "them" },
@@ -750,8 +760,8 @@ impl RootView {
                     ))
                     .title(EmptyTitle::new().child(format!("No {} games yet", system.display_name)))
                     .description(EmptyDescription::new().child(format!(
-                        "Add a ROM and it lands in ~/RetroPie/roms/{}, ready for EmulationStation. Multi-file games show up as one entry.",
-                        system.folder
+                        "Add a ROM and it goes in {}. Multi-file games show up as one entry.",
+                        crate::library::shown_dir(system)
                     ))),
             )
             .content(
@@ -978,9 +988,9 @@ impl RootView {
                             .small()
                             .icon(Icon::new(IconName::Trash))
                             .tooltip("Delete")
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |_, _, window, cx| {
                                 cx.stop_propagation();
-                                details::confirm_delete_dialog(this, entry.clone(), window, cx);
+                                details::confirm_delete_dialog(entry.clone(), window, cx);
                             }))
                     }),
             )
@@ -1155,9 +1165,9 @@ impl RootView {
                             .small()
                             .icon(Icon::new(IconName::Trash))
                             .tooltip("Delete")
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |_, _, window, cx| {
                                 cx.stop_propagation();
-                                details::confirm_delete_dialog(this, delete_entry.clone(), window, cx);
+                                details::confirm_delete_dialog(delete_entry.clone(), window, cx);
                             })),
                     ),
                 )

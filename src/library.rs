@@ -11,19 +11,53 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::bios::tilde;
+use crate::config;
 use crate::systems::SystemDef;
 
+/// Where new games go, with a folder per system.
 pub fn roms_root() -> PathBuf {
-    dirs::home_dir()
-        .expect("no home directory found")
-        .join("RetroPie")
-        .join("roms")
+    config::roms_dir()
+}
+
+/// RetroPie's folder. Games that are there already are listed and played
+/// from there, but nothing is added to it (#110).
+pub fn old_roms_root() -> PathBuf {
+    config::retropie_dir().join("roms")
+}
+
+/// The folder the user chose for games, if it isn't there: most likely it's
+/// on a drive that isn't connected.
+pub fn missing_root() -> Option<PathBuf> {
+    config::chosen_roms_dir().filter(|dir| !dir.is_dir())
+}
+
+/// `system`'s folder for new games, for messages.
+pub fn shown_dir(system: &SystemDef) -> String {
+    tilde(&roms_root().join(system.folder))
 }
 
 pub fn ensure_system_dir(system: &SystemDef) -> Result<PathBuf> {
+    // Made here, games would go on the wrong drive.
+    if let Some(root) = missing_root() {
+        return Err(anyhow!("the games folder {} isn't there. If it's on another drive, connect that first", tilde(&root)));
+    }
     let dir = roms_root().join(system.folder);
     fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// The folders with `system`'s games: the one for new games, then
+/// RetroPie's. Only those that exist, and one that links to the other
+/// counts once.
+pub fn system_dirs(system: &SystemDef) -> Vec<PathBuf> {
+    existing_dirs([roms_root().join(system.folder), old_roms_root().join(system.folder)])
+}
+
+fn existing_dirs(dirs: [PathBuf; 2]) -> Vec<PathBuf> {
+    let [new, old] = dirs.map(|dir| dir.canonicalize().ok().filter(|real| real.is_dir()).map(|real| (dir, real)));
+    let old = old.filter(|(_, old)| new.as_ref().is_none_or(|(_, new)| new != old));
+    [new, old].into_iter().flatten().map(|(dir, _)| dir).collect()
 }
 
 /// One row in the "installed games" list. `files` holds every file on disk
@@ -36,6 +70,11 @@ pub struct GameEntry {
 }
 
 impl GameEntry {
+    /// The folder it's in.
+    pub fn folder(&self) -> Option<&Path> {
+        self.files.first()?.parent()
+    }
+
     /// Split a No-Intro/Redump style name into the title and its
     /// parenthesised tags: `"Doom (USA) (Rev 1)"` → `("Doom", ["USA", "Rev 1"])`.
     pub fn title_and_tags(&self) -> (String, Vec<String>) {
@@ -147,7 +186,17 @@ pub fn list_all_installed() -> Libraries {
         .collect()
 }
 
-/// Scan `roms/<system>/` and collapse multi-file games (multi-track
+/// The games in all of `system`'s folders.
+pub fn list_installed_games(system: &SystemDef) -> Result<Vec<GameEntry>> {
+    let mut games = Vec::new();
+    for dir in system_dirs(system) {
+        games.extend(list_games_in(&dir, system)?);
+    }
+    games.sort_by(|a: &GameEntry, b| a.name.cmp(&b.name));
+    Ok(games)
+}
+
+/// Scan one folder and collapse multi-file games (multi-track
 /// .cue/.bin, .gdi + tracks, a .cue plus its generated .srm save, ...) into
 /// one entry per game, the way EmulationStation's game list does it.
 ///
@@ -164,14 +213,9 @@ pub fn list_all_installed() -> Libraries {
 /// 3. A file that matches no anchor becomes a singleton entry under its own
 ///    stem (this is also how non-anchor systems behave, since every file is
 ///    its own anchor there).
-pub fn list_installed_games(system: &SystemDef) -> Result<Vec<GameEntry>> {
-    let dir = roms_root().join(system.folder);
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-
+pub fn list_games_in(dir: &Path, system: &SystemDef) -> Result<Vec<GameEntry>> {
     let mut files: Vec<PathBuf> = Vec::new();
-    for entry in fs::read_dir(&dir)? {
+    for entry in fs::read_dir(dir)? {
         let entry = entry?;
         if entry.file_type()?.is_file() {
             files.push(entry.path());
@@ -244,7 +288,7 @@ pub fn uninstall_game(entry: &GameEntry) -> Result<usize> {
 /// Refuses up front, before touching anything, if `to` can't take the game
 /// or already has a file by one of these names.
 pub fn move_game(entry: &GameEntry, from: &SystemDef, to: &SystemDef) -> Result<Vec<PathBuf>> {
-    move_game_into(entry, from, to, &roms_root().join(to.folder))
+    move_game_into(entry, from, to, &ensure_system_dir(to)?)
 }
 
 fn move_game_into(entry: &GameEntry, from: &SystemDef, to: &SystemDef, target_dir: &Path) -> Result<Vec<PathBuf>> {
@@ -270,8 +314,8 @@ fn move_game_into(entry: &GameEntry, from: &SystemDef, to: &SystemDef, target_di
         .collect();
     if let Some((_, taken)) = moves.iter().find(|(_, dest)| dest.exists()) {
         return Err(anyhow!(
-            "~/RetroPie/roms/{} already has a file named '{}'",
-            to.folder,
+            "{} already has a file named '{}'",
+            tilde(target_dir),
             taken.file_name().unwrap_or_default().to_string_lossy()
         ));
     }
@@ -536,8 +580,8 @@ fn install_zip(src: &Path, target_dir: &Path, system: &SystemDef, on_progress: O
         // a clash: refuse before moving anything, as moving a game does.
         if let Some(taken) = wanted.iter().find(|f| target_dir.join(f.file_name().unwrap()).exists()) {
             return Err(anyhow!(
-                "~/RetroPie/roms/{} already has a file named '{}'",
-                system.folder,
+                "{} already has a file named '{}'",
+                tilde(target_dir),
                 taken.file_name().unwrap().to_string_lossy()
             ));
         }
@@ -639,6 +683,21 @@ mod tests {
 
     fn dreamcast_system() -> SystemDef {
         *crate::systems::by_id("dreamcast").unwrap()
+    }
+
+    #[test]
+    fn games_are_looked_for_in_both_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (new, old) = (tmp.path().join("new"), tmp.path().join("old"));
+        let dirs = || existing_dirs([new.clone(), old.clone()]);
+        assert!(dirs().is_empty());
+        fs::create_dir(&old).unwrap();
+        assert_eq!(dirs(), std::slice::from_ref(&old));
+        fs::create_dir(&new).unwrap();
+        assert_eq!(dirs(), [new.clone(), old.clone()]);
+        fs::remove_dir(&new).unwrap();
+        std::os::unix::fs::symlink(&old, &new).unwrap();
+        assert_eq!(dirs(), std::slice::from_ref(&new), "the same folder twice");
     }
 
     #[test]

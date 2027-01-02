@@ -36,9 +36,8 @@ from a text menu, and deleting a PlayStation game one `.bin` at a time.
 
 ROM Manager does all of that from one window. Drop in a download and it lands
 in the right folder, gets box art from Skyscraper, and shows up in a library
-you can browse, play from and clean up. It uses RetroPie's own folders,
-emulators and scraper, so nothing it does conflicts with EmulationStation, and
-you never have to open a file manager or SSH into `~/RetroPie/roms`.
+you can browse, play from and clean up. You never have to open a file manager
+or SSH into the machine.
 
 ## Features
 
@@ -100,8 +99,7 @@ Also:
   the Raspberry Pi 4 and 5 and most Mali-based Armbian boards with a recent
   Mesa.
 - RetroPie installed on the same machine through
-  [RetroPie-Setup](https://retropie.org.uk/docs/Debian/), with ROMs in
-  `~/RetroPie/roms`.
+  [RetroPie-Setup](https://retropie.org.uk/docs/Debian/).
 
 Installing, browsing and deleting ROMs works without RetroPie. Play needs
 RetroPie's emulators. Artwork needs Skyscraper, which the app can install for
@@ -226,6 +224,24 @@ ends at a word boundary, so `Doom (Track 2).bin` joins `Doom.cue`, but
 when the library was read, so a half-finished copy elsewhere can't take another
 game's files with it.
 
+### Folders
+
+| | New files go in | Also used, if it exists |
+|---|---|---|
+| Games | `~/Games/retro/roms/<system>` | `~/RetroPie/roms/<system>` |
+| BIOS files | `~/Games/retro/BIOS` | `~/RetroPie/BIOS` |
+
+The app creates `~/Games/retro/roms` and `~/Games/retro/BIOS` when it starts.
+Games already in `~/RetroPie/roms` are listed and start from there. BIOS files
+in `~/RetroPie/BIOS` get a link in the new folder, so ROM Manager's emulators
+find them. RetroPie's own emulators only read `~/RetroPie/BIOS`, so for a system
+that uses one of those, Add BIOS puts the file there.
+
+To keep games or BIOS files somewhere else, for example on another drive, write
+the folder's full path in `~/.config/retropie-rom-manager/roms_dir` or
+`bios_dir`. A BIOS folder you choose this way gets no links to
+`~/RetroPie/BIOS`.
+
 ### Scraping
 
 The app runs Skyscraper the same way RetroPie-Setup's menu does. First it
@@ -233,10 +249,10 @@ gathers data and media for the new ROMs into Skyscraper's cache. Then it
 generates `gamelist.xml` and the images. Multi-track games are scraped once,
 through their `.cue`, `.gdi` or `.m3u`.
 
-With EmulationStation installed, these go in `~/.emulationstation`, so both show
-the same artwork. Otherwise they go in
-`~/.local/share/retropie-rom-manager/artwork`. The app shows artwork from both
-places, so nothing is lost if you install EmulationStation later.
+These go in `~/.local/share/retropie-rom-manager/artwork`. For games in
+`~/RetroPie/roms` they go in `~/.emulationstation` if EmulationStation is
+installed, so both show the same artwork. The app shows artwork from both
+places.
 
 EmulationStation overwrites `gamelist.xml` when it quits. While it's running,
 the app only fills the cache and tells you to quit EmulationStation and scrape
@@ -269,7 +285,6 @@ docs ([`src/systems.rs`](src/systems.rs)).
 ## Limitations
 
 - **No 32-bit ARM (`armhf`) build.**
-- **The ROM folder is fixed** at `~/RetroPie/roms`.
 - **Play always uses the system's default emulator.** Per-game choices made in
   runcommand's menu are ignored, and emulators whose command needs runcommand's
   video-mode tokens (`%XRES%` and similar) won't start from the app.

@@ -28,7 +28,7 @@ use super::shape;
 use crate::add_bios::{self, Existing, Fit, Item};
 use crate::bios::{self, Need};
 use crate::library::file_name;
-use crate::{config, launch};
+use crate::launch;
 
 impl RootView {
     /// Add BIOS: the file browser, for BIOS files.
@@ -45,7 +45,7 @@ impl RootView {
             let items = cx
                 .background_spawn(async move {
                     let core = launch::cores_for(system).map(|(core, _)| core);
-                    let bios_dir = config::bios_dir();
+                    let bios_dir = launch::bios_dir(system);
                     add_bios::plan(&paths, system.id, core.as_deref(), &bios::Folders { bios: &bios_dir, roms: &roms })
                 })
                 .await;
@@ -139,7 +139,7 @@ impl RootView {
     /// Delete a BIOS file the user chose to remove from the list.
     fn remove_bios(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let name = file_name(&path);
-        match std::fs::remove_file(&path) {
+        match bios::remove(&path) {
             Ok(()) => window.push_notification(Notification::success(format!("{name} removed.")), cx),
             Err(err) => window.push_notification(Notification::error(err.to_string()).title(format!("Couldn't remove {name}")), cx),
         }
@@ -157,7 +157,7 @@ impl RootView {
         cx.spawn_in(window, async move |this, cx| {
             let (groups, bios_dir) = cx
                 .background_spawn(async move {
-                    let bios_dir = config::bios_dir();
+                    let bios_dir = launch::bios_dir(system);
                     let groups = add_bios::statuses(system.id, emulator.core, &bios::Folders { bios: &bios_dir, roms: &roms });
                     (groups, bios_dir)
                 })
@@ -216,7 +216,7 @@ fn confirm_add_bios(view: &mut RootView, items: Vec<Item>, window: &mut Window, 
             "{what} that {}'s emulators use. Copy anyway puts {} in {} under {} own name.",
             system.display_name,
             if one { "it" } else { "them" },
-            bios::tilde(&config::bios_dir()),
+            bios::tilde(&launch::bios_dir(system)),
             if one { "its" } else { "their" },
         ));
     }
@@ -439,7 +439,9 @@ fn show_bios_list(
 fn confirm_remove_bios(name: &'static str, path: PathBuf, window: &mut Window, cx: &mut Context<RootView>) {
     let this = cx.entity().downgrade();
     let keys = Confirm::open(window, cx);
-    let description = SharedString::from(format!("{} will be deleted. You can add it again with Add BIOS.", bios::tilde(&path)));
+    // For a link, the file in RetroPie's folder that it leads to.
+    let file = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let description = SharedString::from(format!("{} will be deleted. You can add it again with Add BIOS.", bios::tilde(&file)));
     window.open_alert_dialog(cx, move |alert: AlertDialog, window, cx| {
         let (this, path) = (this.clone(), path.clone());
         alert
