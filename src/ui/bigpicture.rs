@@ -174,7 +174,7 @@ impl RootView {
             InfoCard { label: "About", value: about, detail: false },
             InfoCard { label: "Released", value: released, detail: false },
             InfoCard { label: if entry.files.len() > 1 { "Files" } else { "File" }, value: file, detail: true },
-            InfoCard { label: "Folder", value: format!("~/RetroPie/roms/{}", self.selected.folder), detail: true },
+            InfoCard { label: "Folder", value: entry.folder().map(crate::bios::tilde).unwrap_or_default(), detail: true },
         ]
     }
 
@@ -282,7 +282,7 @@ impl RootView {
 
     pub(super) fn bp_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(entry) = self.bp_game().cloned() {
-            details::confirm_delete_dialog(self, entry, window, cx);
+            details::confirm_delete_dialog(entry, window, cx);
         }
     }
 
@@ -717,8 +717,8 @@ impl RootView {
                     .child(format!("No {} games yet", system.short_name)),
             )
             .child(div().text_size(px(24.)).text_color(t.muted_foreground).child(format!(
-                "Add ROMs from the desktop window, or copy them into ~/RetroPie/roms/{}.",
-                system.folder
+                "Add ROMs from the desktop window, or copy them into {}.",
+                crate::library::shown_dir(system)
             )))
     }
 }

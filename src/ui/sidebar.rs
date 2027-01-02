@@ -274,7 +274,7 @@ impl RootView {
                                 div()
                                     .text_xs()
                                     .text_color(t.muted_foreground)
-                                    .child(concat!("for RetroPie · v", env!("CARGO_PKG_VERSION"))),
+                                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
                             ),
                     ),
             )
@@ -330,7 +330,10 @@ impl RootView {
             .when(!fullscreen, |footer| {
                 footer.child(
                     footer_row("open-roms", Icon::new(IconName::FolderOpen), "ROMs folder", is(SideItem::RomsFolder), cx)
-                        .tooltip(|window, cx| Tooltip::new("Open ~/RetroPie/roms").build(window, cx))
+                        .tooltip(|window, cx| {
+                            let folder = crate::bios::tilde(&crate::library::roms_root());
+                            Tooltip::new(format!("Open {folder}")).build(window, cx)
+                        })
                         .on_click(move |_, _, cx| Self::open_folder(roms_root.clone(), cx)),
                 )
             })

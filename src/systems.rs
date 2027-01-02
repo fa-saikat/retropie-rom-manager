@@ -26,7 +26,7 @@ pub struct SystemDef {
     pub short_name: &'static str,
     /// Who made it, for grouping in the "Add emulator" picker.
     pub maker: &'static str,
-    /// Subfolder under `RetroPie/roms/`.
+    /// Its folder in the games folder, named as RetroPie names it.
     pub folder: &'static str,
     /// Extensions (lowercase, with leading dot) install_file will accept.
     pub extensions: &'static [&'static str],

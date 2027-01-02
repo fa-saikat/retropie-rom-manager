@@ -257,6 +257,15 @@ fn cores_in(system: &SystemDef, choice: Option<&str>, places: &Places) -> Option
     Some((picked, all))
 }
 
+/// The folder `system`'s emulator reads BIOS files from. RetroPie's
+/// emulators have settings of their own, which name RetroPie's folder.
+pub fn bios_dir(system: &SystemDef) -> PathBuf {
+    match current(system) {
+        Ok(Pick::RetroPie { .. }) if config::chosen_bios_dir().is_none() => config::retropie_dir().join("BIOS"),
+        _ => config::bios_dir(),
+    }
+}
+
 /// Single-quote for bash.
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))

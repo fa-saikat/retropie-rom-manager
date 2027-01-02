@@ -22,6 +22,7 @@ use super::root::RootView;
 use super::scale::{self, px};
 use super::shape;
 use super::sidebar::system_glyph;
+use crate::bios::tilde;
 use crate::covers;
 use crate::detect;
 use crate::library::{format_size, self, file_name, GameEntry};
@@ -35,6 +36,11 @@ pub(super) const DIALOG_WIDTH: f32 = 448.;
 pub(super) const DIALOG_PADDING: f32 = 16.;
 
 /// Owned copy of everything the sheet shows.
+/// The folder `entry` is in, for messages.
+fn shown_folder(entry: &GameEntry) -> String {
+    entry.folder().map(tilde).unwrap_or_default()
+}
+
 #[derive(Clone)]
 struct Snapshot {
     entry: GameEntry,
@@ -193,8 +199,8 @@ fn render_body(s: &Snapshot, cx: &App) -> impl IntoElement {
         gpui_kit::component::alert::Alert::warning(
             "misplaced",
             format!(
-                "It's in ~/RetroPie/roms/{}, so EmulationStation will try to start it with the {} emulator and it won't run. Move it to {}{}, or delete it.",
-                s.system.folder,
+                "It's in {}, so it starts with the {} emulator and won't run. Move it to {}{}, or delete it.",
+                shown_folder(&s.entry),
                 s.system.display_name,
                 other.display_name,
                 if s.move_adds { " (it'll be added to your list)" } else { "" },
@@ -301,7 +307,7 @@ fn render_body(s: &Snapshot, cx: &App) -> impl IntoElement {
                 .child(
                     div()
                         .font_family(t.mono_font_family.clone())
-                        .child(format!("~/RetroPie/roms/{}/", s.system.folder)),
+                        .child(format!("{}/", shown_folder(&s.entry))),
                 ),
         );
 
@@ -383,11 +389,11 @@ fn render_media(s: &Snapshot, cx: &App) -> impl IntoElement {
 /// do on a card.
 fn render_footer(s: &Snapshot, keys: &SheetKeys, this: WeakEntity<RootView>, window: &Window, cx: &App) -> impl IntoElement {
     let fullscreen = window.is_fullscreen();
-    let folder = library::roms_root().join(s.system.folder);
+    let folder = s.entry.folder().map_or_else(|| library::roms_root().join(s.system.folder), |f| f.to_path_buf());
     let play_tooltip = match s.needs {
         _ if s.running => "Another game is running".to_string(),
         Some(emulator) => format!("Asks to download the {emulator} emulator first"),
-        None => "Play without opening EmulationStation".to_string(),
+        None => "Start the game".to_string(),
     };
     let can_play = !s.running;
 
@@ -407,7 +413,7 @@ fn render_footer(s: &Snapshot, keys: &SheetKeys, this: WeakEntity<RootView>, win
     let delete = {
         let (this, entry) = (this.clone(), s.entry.clone());
         Rc::new(move |window: &mut Window, cx: &mut App| {
-            this.update(cx, |view, cx| confirm_delete_dialog(view, entry.clone(), window, cx)).ok();
+            this.update(cx, |_, cx| confirm_delete_dialog(entry.clone(), window, cx)).ok();
         })
     };
 
@@ -583,13 +589,12 @@ impl Confirm {
 }
 
 pub(super) fn confirm_delete_dialog(
-    view: &mut RootView,
     entry: GameEntry,
     window: &mut Window,
     cx: &mut Context<RootView>,
 ) {
     let this = cx.entity().downgrade();
-    let folder = view.selected.folder;
+    let folder = shown_folder(&entry);
     let keys = Confirm::open(window, cx);
     window.open_alert_dialog(cx, move |alert: AlertDialog, window, cx| {
         let t = cx.theme();
@@ -618,7 +623,7 @@ pub(super) fn confirm_delete_dialog(
             .p(px(DIALOG_PADDING))
             .title(format!("Delete {title}?"))
             .description(format!(
-                "{n} {} will be permanently removed from ~/RetroPie/roms/{folder}, along with its scraped artwork. This can't be undone.",
+                "{n} {} will be permanently removed from {folder}, along with its scraped artwork. This can't be undone.",
                 if n == 1 { "file" } else { "files" }
             ))
             .child(files)
@@ -722,7 +727,7 @@ pub(super) fn confirm_wrong_system(
         _ => "Install where they belong".to_string(),
     };
     let note = format!(
-        "You're adding to {}. EmulationStation would start {} with the {} emulator, and {} won't run there.{}",
+        "You're adding to {}. That would start {} with the {} emulator, and {} won't run there.{}",
         here.display_name,
         if n == 1 { "it" } else { "them" },
         here.display_name,
@@ -816,8 +821,8 @@ pub(super) fn confirm_move_misplaced(view: &mut RootView, window: &mut Window, c
         }
     }
     let description = format!(
-        "Each one goes from ~/RetroPie/roms/{} to the folder for the system it was made for. Artwork scraped for the wrong system is removed.{}",
-        view.selected.folder,
+        "Each one goes from the {} folder to the folder for the system it was made for. Artwork scraped for the wrong system is removed.{}",
+        view.selected.display_name,
         added_note(&new).unwrap_or_default(),
     );
     let keys = Confirm::open(window, cx);
@@ -854,6 +859,7 @@ pub(super) fn confirm_remove_system(
     let this = cx.entity().downgrade();
     let games = library::list_installed_games(system).unwrap_or_default();
     let n = games.len();
+    let folders = library::system_dirs(system).iter().map(|dir| tilde(dir)).collect::<Vec<_>>().join(" and ");
     let files: usize = games.iter().map(|g| g.files.len()).sum();
     let bytes: u64 = games.iter().flat_map(|g| g.file_sizes()).sum();
     let keys = Confirm::open(window, cx);
@@ -863,11 +869,11 @@ pub(super) fn confirm_remove_system(
             "It has no games, so nothing is deleted. You can add it back from Add emulator any time.".to_string()
         } else {
             format!(
-                "This permanently deletes its {n} {} ({files} {}, {}) from ~/RetroPie/roms/{}, along with {} scraped artwork. This can't be undone. RetroPie's emulator itself stays installed.",
+                "This permanently deletes its {n} {} ({files} {}, {}) from {}, along with {} scraped artwork. This can't be undone. The emulator itself stays installed.",
                 if n == 1 { "game" } else { "games" },
                 if files == 1 { "file" } else { "files" },
                 library::format_size(bytes),
-                system.folder,
+                folders,
                 if n == 1 { "its" } else { "their" },
             )
         };
@@ -911,7 +917,7 @@ pub(super) fn confirm_quit(view: &RootView, window: &mut Window, cx: &mut Contex
         busy.push(format!("{} is still downloading. The next try continues where it stopped.", job.target.name()));
     }
     if !view.adding.is_empty() {
-        busy.push("ROMs are still being copied. Quitting now can leave incomplete files in ~/RetroPie/roms.".to_string());
+        busy.push(format!("ROMs are still being copied. Quitting now can leave incomplete files in {}.", tilde(&library::roms_root())));
     }
     let this = cx.entity().downgrade();
     let keys = Confirm::open(window, cx);
@@ -1059,7 +1065,7 @@ pub(super) fn open_about(view: &mut RootView, window: &mut Window, cx: &mut Cont
                             .columns(1)
                             .label_width(px(110.))
                             .item("Version", env!("CARGO_PKG_VERSION"), 1)
-                            .item("ROMs folder", "~/RetroPie/roms", 1)
+                            .item("ROMs folder", tilde(&library::roms_root()), 1)
                             .item("Artwork", scraper_line.clone(), 1)
                             .item("Developers", "Fahim A Saikat, Ukay K Marma", 1)
                             .item("Copyright", "© 2026 JaduPc", 1)

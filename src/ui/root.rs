@@ -117,6 +117,7 @@ impl Startup {
     /// Plain file reads, no GPUI, so it can run on any thread.
     pub fn read() -> Self {
         let started = Instant::now();
+        config::create_folders();
         let libraries = library::list_all_installed();
         let saved = config::load_enabled();
         // Debug builds can pick the opening system with
@@ -172,6 +173,8 @@ pub struct RootView {
     pub(super) es_running: bool,
     /// New artwork also shows in EmulationStation.
     pub(super) shares_art: bool,
+    /// The chosen games folder, if it wasn't there when the library was read.
+    pub(super) missing_root: Option<PathBuf>,
     pub(super) view_mode: ViewMode,
     pub(super) search: Entity<InputState>,
     pub(super) query: String,
@@ -228,7 +231,13 @@ impl RootView {
         // file manager, or installing RetroArch, clears the notice without
         // a restart.
         let activation = cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() && this.check_emulators() {
+            if !window.is_window_active() {
+                return;
+            }
+            // The drive with the games was connected or removed.
+            if library::missing_root() != this.missing_root {
+                this.refresh(cx);
+            } else if this.check_emulators() {
                 cx.notify();
             }
         });
@@ -239,6 +248,7 @@ impl RootView {
             big_picture: None,
             page: Page::System,
             selected: startup.selected,
+            missing_root: None,
             enabled: Vec::new(),
             saved: startup.saved,
             runnable: HashSet::new(),
@@ -318,7 +328,7 @@ impl RootView {
         let pick = var("ROM_MANAGER_OPEN").and_then(|i| i.parse::<usize>().ok());
         if let Some(entry) = pick.and_then(|i| self.games.get(i)).cloned() {
             match var("ROM_MANAGER_DIALOG").as_deref() {
-                Some("delete") => super::details::confirm_delete_dialog(self, entry, window, cx),
+                Some("delete") => super::details::confirm_delete_dialog(entry, window, cx),
                 _ => super::details::open_details(self, &entry, window, cx),
             }
         }
@@ -381,7 +391,8 @@ impl RootView {
         self.skyscraper_installed = scraper::skyscraper_binary().is_some();
         self.retropie_setup = skyscraper_setup::retropie_setup_script().is_some();
         self.es_running = scraper::emulationstation_running();
-        self.shares_art = scraper::shares_with_emulationstation();
+        self.missing_root = library::missing_root();
+        self.shares_art = scraper::shares_with_emulationstation(&self.games);
         self.check_emulators();
         let listed = libraries.into_iter().filter(|(s, _)| self.is_enabled(s)).collect();
         self.audit(listed, cx);
@@ -422,6 +433,7 @@ impl RootView {
     /// Look again for what can run each system, and for the BIOS files that
     /// takes. True when what's shown changed.
     pub(super) fn check_emulators(&mut self) -> bool {
+        bios::link_retropies();
         let runnable = systems::SYSTEMS.iter().filter(|s| launch::missing(s).is_none()).map(|s| s.id).collect();
         let missing = launch::missing(self.selected);
         let changed = runnable != self.runnable || missing != self.missing;
@@ -444,7 +456,7 @@ impl RootView {
     /// CD images or not.
     fn bios_report(&self, cd_games: bool) -> Option<bios::Report> {
         let (core, cores) = launch::cores_for(self.selected)?;
-        let bios_dir = config::bios_dir();
+        let bios_dir = launch::bios_dir(self.selected);
         let folders = bios::Folders { bios: &bios_dir, roms: &self.system_folder() };
         bios::check(self.selected, &core, &cores, &folders, cd_games)
     }
@@ -573,12 +585,19 @@ impl RootView {
     /// Folder buttons open the desktop's file manager. In fullscreen it
     /// would open behind the app, so they're hidden there (#41).
     pub(super) fn open_folder(folder: PathBuf, cx: &mut App) {
-        let _ = std::fs::create_dir_all(&folder);
+        // A missing drive's folder would be made on this one.
+        if library::missing_root().is_none() {
+            let _ = std::fs::create_dir_all(&folder);
+        }
         cx.open_with_system(&folder);
     }
 
+    /// The selected system's folder for new games, or RetroPie's if all its
+    /// games are there.
     pub(super) fn system_folder(&self) -> PathBuf {
-        library::roms_root().join(self.selected.folder)
+        let new = library::roms_root().join(self.selected.folder);
+        let in_new = self.games.iter().any(|g| g.folder() == Some(new.as_path()));
+        self.games.first().and_then(|g| g.folder()).filter(|_| !in_new).map_or(new, PathBuf::from)
     }
 
     // -----------------------------------------------------------------------
@@ -952,7 +971,7 @@ impl RootView {
             let detail = if added {
                 format!("{} is in your list now, with the game in it.", to.display_name)
             } else {
-                format!("It's in ~/RetroPie/roms/{} now.", to.folder)
+                format!("It's in {} now.", library::shown_dir(to))
             };
             window.push_notification(
                 Notification::success(detail).title(format!("Moved {title} to {}", to.display_name)),
@@ -1009,7 +1028,7 @@ impl RootView {
     // -----------------------------------------------------------------------
 
     /// Put `system` in the sidebar for good. Its folder is created so
-    /// EmulationStation and the file picker agree it exists.
+    /// games can be copied there by hand.
     fn enable(&mut self, system: &'static SystemDef, window: &mut Window, cx: &mut Context<Self>) {
         if self.saved.contains(&system.id) {
             return;
@@ -1048,7 +1067,7 @@ impl RootView {
     }
 
     /// Take `system` out of the sidebar, deleting its games (the user has
-    /// confirmed). The folder itself stays: it belongs to RetroPie.
+    /// confirmed). The folder itself stays.
     pub(super) fn remove_system(&mut self, system: &'static SystemDef, window: &mut Window, cx: &mut Context<Self>) {
         let games = library::list_installed_games(system).unwrap_or_default();
         let gamelist = scraper::read_gamelist(system);

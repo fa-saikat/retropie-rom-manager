@@ -6,6 +6,8 @@
 //!   listed or not (see `RootView::refresh`), so this file only has to
 //!   remember the ones added while still empty.
 //! - `theme`: `light` or `dark`, the theme last picked in the app (#57).
+//! - `roms_dir` and `bios_dir`: folders to use in place of the usual ones.
+//!   Only the user writes these.
 //!
 //! Like `library`, no GPUI dependency, so it's unit tested with `cargo test`.
 
@@ -76,14 +78,52 @@ pub fn save_theme(theme: Theme) -> Result<()> {
     write(file("theme"), if theme == Theme::Dark { "dark\n" } else { "light\n" })
 }
 
-/// The folder emulators read BIOS files from. `~/RetroPie/BIOS` unless
-/// `~/.config/retropie-rom-manager/bios_dir` names another (#74): RetroArch
-/// on RetroPie is set up to look there.
+/// The folder ROM Manager's emulators read BIOS files from:
+/// `~/Games/retro/BIOS` unless the user chose another (#74).
 pub fn bios_dir() -> PathBuf {
-    file("bios_dir")
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|text| parse_dir(&text))
-        .unwrap_or_else(|| crate::library::roms_root().with_file_name("BIOS"))
+    chosen_bios_dir().unwrap_or_else(|| home().join("Games/retro/BIOS"))
+}
+
+/// The folder named in `~/.config/retropie-rom-manager/bios_dir`.
+pub fn chosen_bios_dir() -> Option<PathBuf> {
+    chosen_dir("bios_dir")
+}
+
+/// The folder new games go in, with a folder per system:
+/// `~/Games/retro/roms` unless the user chose another (#110).
+pub fn roms_dir() -> PathBuf {
+    chosen_roms_dir().unwrap_or_else(|| home().join("Games/retro/roms"))
+}
+
+/// The folder named in `~/.config/retropie-rom-manager/roms_dir`.
+pub fn chosen_roms_dir() -> Option<PathBuf> {
+    chosen_dir("roms_dir")
+}
+
+/// Make the folders for games and BIOS files, so they're there to copy files
+/// into by hand. Not ones the user chose: those can be on a drive that isn't
+/// connected.
+pub fn create_folders() {
+    let folders = [(chosen_roms_dir(), roms_dir()), (chosen_bios_dir(), bios_dir())];
+    for (_, dir) in folders.iter().filter(|(chosen, _)| chosen.is_none()) {
+        if let Err(err) = fs::create_dir_all(dir) {
+            log::warn!("couldn't create {}: {err}", dir.display());
+        }
+    }
+}
+
+/// RetroPie's folder, where ROM Manager kept games and BIOS files before
+/// 3.0.0. What's in its `roms` and `BIOS` is still used.
+pub fn retropie_dir() -> PathBuf {
+    home().join("RetroPie")
+}
+
+fn home() -> PathBuf {
+    dirs::home_dir().expect("no home directory found")
+}
+
+fn chosen_dir(name: &str) -> Option<PathBuf> {
+    parse_dir(&fs::read_to_string(file(name)?).ok()?)
 }
 
 /// The first line of `text` as a folder, with a leading `~/` expanded.

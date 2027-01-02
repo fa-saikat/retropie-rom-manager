@@ -15,8 +15,10 @@
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
-use crate::systems::SystemDef;
+use crate::systems::{self, SystemDef};
+use crate::{config, library};
 
 /// How much an emulator needs a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +44,7 @@ pub enum Place {
 }
 
 impl Place {
-    /// The folder, for messages: `~/RetroPie/BIOS/fbneo`.
+    /// The folder, for messages: `~/Games/retro/BIOS/fbneo`.
     pub fn describe(self, bios_dir: &Path) -> String {
         match self {
             Place::BiosDir => tilde(bios_dir),
@@ -117,6 +119,65 @@ impl Emulator {
 /// The notice and the BIOS list both decide "it's there" by this.
 pub fn locate(requirement: &Requirement, file: &BiosFile, folders: &Folders) -> Option<PathBuf> {
     requirement.places.iter().map(|p| folders.path(*p, file)).find(|p| p.is_file())
+}
+
+/// Make the BIOS files in RetroPie's folders work with ROM Manager's
+/// emulators, which only look in its own (#110). Each one that's missing
+/// there gets a link, so RetroPie's folder stays as it is and nothing is
+/// stored twice. Doesn't matter to a user who chose the BIOS folder.
+pub fn link_retropies() {
+    let retropie = config::retropie_dir();
+    if config::chosen_bios_dir().is_none() {
+        link_files(
+            &Folders { bios: &retropie.join("BIOS"), roms: &library::old_roms_root() },
+            &Folders { bios: &config::bios_dir(), roms: &library::roms_root() },
+        );
+    }
+}
+
+/// Here the `roms` folders are the ones that have a folder per system.
+fn link_files(from: &Folders, to: &Folders) {
+    let mut links: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for requirement in EMULATORS.iter().flat_map(|e| e.needs) {
+        for (place, file) in requirement.places.iter().flat_map(|p| requirement.one_of.iter().map(move |f| (*p, f))) {
+            if place != Place::RomDir {
+                links.push((from.path(place, file), to.path(place, file)));
+                continue;
+            }
+            for system in requirement.systems.iter().filter_map(|id| systems::by_id(id)) {
+                let (from, to) = (from.roms.join(system.folder), to.roms.join(system.folder));
+                // Only needed next to games.
+                if to.is_dir() {
+                    links.push((from.join(file.path), to.join(file.path)));
+                }
+            }
+        }
+    }
+    for (from, to) in links {
+        if to.is_symlink() && !to.exists() {
+            // What it led to was deleted. It would be in Add BIOS's way.
+            let _ = fs::remove_file(&to);
+        }
+        if !from.is_file() || to.exists() {
+            continue;
+        }
+        let made = to.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| {
+            // Not every drive can have links.
+            std::os::unix::fs::symlink(&from, &to).or_else(|_| fs::copy(&from, &to).map(drop))
+        });
+        if let Err(err) = made {
+            log::warn!("couldn't link {} to {}: {err}", to.display(), from.display());
+        }
+    }
+}
+
+/// Delete a BIOS file, and if it's a link to one in RetroPie's folder, that
+/// one too. Otherwise it would be back right away.
+pub fn remove(path: &Path) -> io::Result<()> {
+    if path.is_symlink() {
+        fs::remove_file(fs::canonicalize(path)?)?;
+    }
+    fs::remove_file(path)
 }
 
 const fn file(path: &'static str, region: Option<&'static str>, md5: &'static [&'static str]) -> BiosFile {
@@ -408,7 +469,7 @@ pub fn tilde(path: &Path) -> String {
 
 /// One sentence for a missing requirement: its files, whether any one will
 /// do, and where it goes, recommended place first:
-/// "PlayStation BIOS: scph5501.bin (USA), … Any one of them is enough. Put it in ~/RetroPie/BIOS."
+/// "PlayStation BIOS: scph5501.bin (USA), … Any one of them is enough. Put it in ~/Games/retro/BIOS."
 fn describe(requirement: &Requirement, bios_dir: &Path) -> String {
     let files = requirement
         .one_of
@@ -459,6 +520,40 @@ mod tests {
         fs::create_dir_all(&bios).unwrap();
         fs::create_dir_all(&roms).unwrap();
         (bios, roms)
+    }
+
+    #[test]
+    fn bios_files_from_retropie_are_linked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |path: &str| tmp.path().join(path);
+        let put = |path: &str, text: &str| {
+            fs::create_dir_all(at(path).parent().unwrap()).unwrap();
+            fs::write(at(path), text).unwrap();
+        };
+        for file in ["old/BIOS/scph5501.bin", "old/BIOS/dc/dc_boot.bin", "old/BIOS/gba_bios.bin", "old/BIOS/unknown.bin"] {
+            put(file, "old");
+        }
+        put("new/BIOS/scph5501.bin", "new");
+        put("old/roms/neogeo/neogeo.zip", "old");
+        let (old, new, old_roms, new_roms) = (at("old/BIOS"), at("new/BIOS"), at("old/roms"), at("new/roms"));
+        let link = || link_files(&Folders { bios: &old, roms: &old_roms }, &Folders { bios: &new, roms: &new_roms });
+        link();
+        assert_eq!(fs::read(at("new/BIOS/scph5501.bin")).unwrap(), b"new", "the newer one stays");
+        assert!(at("new/BIOS/dc/dc_boot.bin").is_symlink() && at("new/BIOS/gba_bios.bin").is_file());
+        assert!(!at("new/BIOS/unknown.bin").exists() && !at("new/roms").exists());
+
+        fs::create_dir_all(at("new/roms/neogeo")).unwrap();
+        link();
+        assert!(at("new/roms/neogeo/neogeo.zip").is_symlink(), "next to the games there");
+
+        // Deleting one through the app deletes it for good.
+        remove(&at("new/BIOS/gba_bios.bin")).unwrap();
+        // And one deleted elsewhere leaves nothing behind.
+        fs::remove_file(at("old/BIOS/dc/dc_boot.bin")).unwrap();
+        link();
+        for file in ["old/BIOS/gba_bios.bin", "new/BIOS/gba_bios.bin", "new/BIOS/dc/dc_boot.bin"] {
+            assert!(!at(file).exists() && !at(file).is_symlink(), "{file}");
+        }
     }
 
     #[test]
