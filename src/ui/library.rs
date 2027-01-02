@@ -470,7 +470,7 @@ impl RootView {
             return Some(NoticeAction::AddBios);
         }
         if !self.skyscraper_installed {
-            return self.can_install_skyscraper.then_some(NoticeAction::InstallSkyscraper);
+            return (!self.downloading_skyscraper()).then_some(NoticeAction::InstallSkyscraper);
         }
         if self.es_running {
             return None;
@@ -486,7 +486,7 @@ impl RootView {
             Some(NoticeAction::MoveOne(entry, to)) => self.move_game(entry, to, window, cx),
             Some(NoticeAction::MoveAll) => details::confirm_move_misplaced(self, window, cx),
             Some(NoticeAction::GetEmulator) => self.offer_emulator(None, window, cx),
-            Some(NoticeAction::InstallSkyscraper) => details::confirm_install_skyscraper(window, cx),
+            Some(NoticeAction::InstallSkyscraper) => details::confirm_install_skyscraper(self, window, cx),
             Some(NoticeAction::ScrapeMissing) => self.scrape_unscraped(window, cx),
             Some(NoticeAction::AddBios) => self.pick_bios(window, cx),
             None => {}
@@ -603,34 +603,28 @@ impl RootView {
             ));
         }
         if !self.skyscraper_installed {
-            if self.can_install_skyscraper {
-                return Some(Self::notice_row(
-                    t.warning,
-                    Icon::new(IconName::ImageDown),
-                    "Box art needs Skyscraper".into(),
-                    "RetroPie's scraper isn't installed yet. Install it here with RetroPie-Setup — no API keys needed.",
-                    ring(
-                        Button::new("install-skyscraper")
-                            .primary()
-                            .small()
-                            .icon(Icon::new(IconName::Download))
-                            .label("Install Skyscraper")
-                            .on_click(run()),
-                    ),
-                    cx,
-                ));
+            if self.downloading_skyscraper() {
+                return None; // It has a row of its own.
             }
-            return Some(
-                Alert::warning(
-                    "skyscraper-missing",
-                    format!(
-                        "RetroPie-Setup wasn't found in your home folder, so the app can't install it for you. On a RetroPie system, run `{}`.",
-                        crate::skyscraper_setup::manual_command()
-                    ),
-                )
-                .title("Box art needs Skyscraper")
-                .into_any_element(),
-            );
+            return Some(Self::notice_row(
+                t.warning,
+                Icon::new(IconName::ImageDown),
+                "Box art needs Skyscraper".into(),
+                if self.retropie_setup {
+                    "RetroPie's scraper isn't installed yet. Install it here with RetroPie-Setup — no API keys needed."
+                } else {
+                    "It finds box art, screenshots and descriptions for your games. Download it here, no account needed."
+                },
+                ring(
+                    Button::new("install-skyscraper")
+                        .primary()
+                        .small()
+                        .icon(Icon::new(IconName::Download))
+                        .label("Install Skyscraper")
+                        .on_click(run()),
+                ),
+                cx,
+            ));
         }
         if self.es_running {
             return Some(

@@ -24,8 +24,9 @@ use super::shape;
 use super::sidebar::system_glyph;
 use crate::covers;
 use crate::detect;
-use crate::library::{self, file_name, GameEntry};
+use crate::library::{format_size, self, file_name, GameEntry};
 use crate::scraper::{self, GameMeta, MediaState, ScrapeStatus};
+use crate::skyscraper_setup;
 use crate::systems::SystemDef;
 
 // GPUI Kit's dialog width and padding are fixed pixels. Restating them in
@@ -906,8 +907,8 @@ pub(super) fn confirm_quit(view: &RootView, window: &mut Window, cx: &mut Contex
     if view.setup.is_some() {
         busy.push("Skyscraper is still being installed. Stopping RetroPie-Setup now can leave it half-installed.".to_string());
     }
-    if let Some(job) = &view.emulator_job {
-        busy.push(format!("{} is still downloading. The next try continues where it stopped.", job.core.name));
+    if let Some(job) = &view.download_job {
+        busy.push(format!("{} is still downloading. The next try continues where it stopped.", job.target.name()));
     }
     if !view.adding.is_empty() {
         busy.push("ROMs are still being copied. Quitting now can leave incomplete files in ~/RetroPie/roms.".to_string());
@@ -970,7 +971,27 @@ pub(super) fn confirm_quit(view: &RootView, window: &mut Window, cx: &mut Contex
     });
 }
 
-pub(super) fn confirm_install_skyscraper(window: &mut Window, cx: &mut Context<RootView>) {
+pub(super) fn confirm_install_skyscraper(view: &RootView, window: &mut Window, cx: &mut Context<RootView>) {
+    let (description, label) = if view.retropie_setup {
+        (
+            "This runs RetroPie-Setup's Skyscraper package, the same as Manage packages → opt → skyscraper. \
+             It needs administrator rights, so you may be asked for your password, and it can take \
+             10–20 minutes on a Raspberry Pi while it builds. You can keep using the app meanwhile."
+                .to_string(),
+            "Install",
+        )
+    } else {
+        (
+            format!(
+                "Skyscraper finds box art, screenshots and descriptions for your games online. It's free software ({}). \
+                 Download size: {}, from GitHub. Artwork for the games here is fetched when it's done.",
+                skyscraper_setup::LICENCE,
+                format_size(skyscraper_setup::SIZE)
+            ),
+            "Download",
+        )
+    };
+    let description = SharedString::from(description);
     let this = cx.entity().downgrade();
     let keys = Confirm::open(window, cx);
     window.open_alert_dialog(cx, move |alert: AlertDialog, window, cx| {
@@ -979,14 +1000,10 @@ pub(super) fn confirm_install_skyscraper(window: &mut Window, cx: &mut Context<R
             .width(px(DIALOG_WIDTH))
             .p(px(DIALOG_PADDING))
             .title("Install Skyscraper?")
-            .description(
-                "This runs RetroPie-Setup's Skyscraper package, the same as Manage packages → opt → skyscraper. \
-                 It needs administrator rights, so you may be asked for your password, and it can take \
-                 10–20 minutes on a Raspberry Pi while it builds. You can keep using the app meanwhile.",
-            )
+            .description(description.clone())
             .footer(keys.footer(
                 "Not now",
-                Button::new("install-confirm").primary().label("Install"),
+                Button::new("install-confirm").primary().label(label),
                 move |window, cx| {
                     this.update(cx, |view, cx| view.install_skyscraper(window, cx)).ok();
                 },

@@ -217,7 +217,7 @@ impl RootView {
         }
         title.push(HeaderItem::AddRom);
         let mut rows = vec![title];
-        if self.emulator_job.is_some() {
+        if self.download_job.is_some() {
             rows.push(vec![HeaderItem::CancelDownload]);
         }
         if self.notice_action().is_some() {
@@ -633,8 +633,8 @@ impl RootView {
         if self.misplaced_as(entry).is_some() {
             return;
         }
-        if !self.skyscraper_installed && self.can_install_skyscraper {
-            details::confirm_install_skyscraper(window, cx);
+        if !self.skyscraper_installed {
+            details::confirm_install_skyscraper(self, window, cx);
         } else {
             self.scrape_one(entry, window, cx);
         }

@@ -79,7 +79,6 @@ impl From<io::Error> for Error {
 /// What a file's contents must add up to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checksum {
-    #[allow(dead_code)] // libretro has no SHA-256s. For other programs (#93).
     Sha256([u8; 32]),
     Crc32(u32),
 }
@@ -108,6 +107,12 @@ impl Checksum {
         };
         if matches { Ok(()) } else { Err(Error::Damaged) }
     }
+}
+
+/// The bytes of a SHA-256 in hexadecimal. Only for ones in the code, which
+/// tests check.
+pub fn sha256(hex: &str) -> [u8; 32] {
+    std::array::from_fn(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).expect("a SHA-256"))
 }
 
 /// Bytes so far, and the total if the server said.

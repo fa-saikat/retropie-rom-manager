@@ -1,5 +1,13 @@
-//! Installing Skyscraper from inside the app, the same way RetroPie's own
-//! menu does: `sudo ~/RetroPie-Setup/retropie_packages.sh skyscraper _auto_`
+//! Installing Skyscraper from inside the app.
+//!
+//! Without RetroPie-Setup, `download` gets the AppImage its developers
+//! publish and unpacks it into the user's folder (#95). Unpacked, because
+//! running an AppImage as it is needs FUSE, which not every system has. It
+//! needs no administrator rights. Of the two builds it's the one that isn't
+//! marked XDG: that one keeps its cache and accounts in `~/.skyscraper`, like
+//! RetroPie's and the distribution's.
+//!
+//! With RetroPie-Setup, `install` does what RetroPie's own menu does: `sudo ~/RetroPie-Setup/retropie_packages.sh skyscraper _auto_`
 //! (`_auto_` = RetroPie's prebuilt binary if there is one for this
 //! platform, otherwise build from source).
 //!
@@ -14,9 +22,101 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
+use std::{fs, io};
 
+use crate::download::{self, Checksum, Client, Error, OnProgress};
+use crate::installs::{Folders, Installed, Kind, Record};
 use crate::scraper::{self, strip_ansi};
+
+const NAME: &str = "skyscraper";
+/// One fixed version, so its checksum can be checked. A new one comes with a
+/// new ROM Manager.
+const VERSION: &str = "3.21.2";
+const APPIMAGE: &str = "https://github.com/Gemba/skyscraper/releases/download/3.21.2/Skyscraper-3.21.2-x86_64.AppImage";
+const SHA256: &str = "e6fbd7b940a878b0d072914eb707c2da131dfe3877358841d8fe73282765396e";
+/// Size of the download, in bytes.
+pub const SIZE: u64 = 27_294_200;
+pub const LICENCE: &str = "GPL-3.0";
+
+/// The copy ROM Manager downloaded, if there is one.
+pub fn own_copy(folders: &Folders) -> Option<PathBuf> {
+    let record = Record::load(folders);
+    let own = record.all().iter().filter(|i| i.kind == Kind::Program && i.name == NAME);
+    own.filter_map(|i| Some(i.path(folders)?.join("AppRun"))).find(|p| p.is_file())
+}
+
+/// Download Skyscraper and install it for this user.
+pub fn download(folders: &Folders, cancel: &AtomicBool, on_progress: OnProgress) -> Result<(), Error> {
+    let checksum = Checksum::Sha256(download::sha256(SHA256));
+    let appimage = Client::https().fetch(APPIMAGE, &folders.downloads(), Some(checksum), cancel, on_progress)?;
+    let installed = install_appimage(&appimage, folders);
+    if let Err(err) = fs::remove_file(&appimage) {
+        log::warn!("couldn't delete {}: {err}", appimage.display());
+    }
+    installed
+}
+
+/// Unpack `appimage`, check that it starts, and put it in place.
+fn install_appimage(appimage: &Path, folders: &Folders) -> Result<(), Error> {
+    let to = folders.program(NAME, VERSION);
+    let parent = to.parent().expect("a folder per version");
+    fs::create_dir_all(parent)?;
+    let tmp = tempfile::Builder::new().prefix(".unpack-").tempdir_in(parent)?;
+    fs::set_permissions(appimage, fs::Permissions::from_mode(0o755))?;
+    // Into `squashfs-root` in the current folder.
+    let output = Command::new(appimage).arg("--appimage-extract").current_dir(&tmp).stdin(Stdio::null()).output()?;
+    let unpacked = tmp.path().join("squashfs-root");
+    if !output.status.success() || !unpacked.join("AppRun").is_file() {
+        log::warn!("couldn't unpack Skyscraper: {}", String::from_utf8_lossy(&output.stderr).trim());
+        return Err(Error::Other("Skyscraper couldn't be unpacked. Check that there's enough disk space.".into()));
+    }
+    // It creates its settings folder even for this, so not in the real home.
+    let output = Command::new(unpacked.join("AppRun"))
+        .arg("--version")
+        .env("HOME", tmp.path())
+        .stdin(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        log::warn!("Skyscraper doesn't start: {}", stderr.trim());
+        return Err(Error::Other(why_not(&stderr)));
+    }
+    let size = size_of(&unpacked)?;
+    let installed = Installed::new(folders, Kind::Program, NAME, VERSION, &to, size).map_err(|e| Error::Other(format!("{e:#}")))?;
+    Record::update(folders, |record| {
+        if to.exists() {
+            // Left from a damaged record. Goes when `tmp` does.
+            fs::rename(&to, tmp.path().join("old"))?;
+        }
+        download::install(&unpacked, &to)?;
+        record.add(installed);
+        Ok(())
+    })
+    .map_err(|err| err.downcast::<Error>().unwrap_or_else(|err| Error::Other(format!("{err:#}"))))
+}
+
+/// Why Skyscraper doesn't start, from what it printed.
+fn why_not(stderr: &str) -> String {
+    let library = stderr.split_once("error while loading shared libraries: ").and_then(|(_, rest)| rest.split(':').next());
+    match library {
+        // Not on every desktop, and the AppImage leaves it to the system.
+        Some("libOpenGL.so.0") => "Skyscraper needs the \"libopengl0\" package. Install it, then try again.".into(),
+        Some(library) => format!("Skyscraper needs {library}, which isn't on this system."),
+        None => "Skyscraper doesn't start on this system.".into(),
+    }
+}
+
+/// Bytes in all the files of the folder `dir`. Links aren't followed.
+fn size_of(dir: &Path) -> io::Result<u64> {
+    fs::read_dir(dir)?.try_fold(0, |sum, entry| {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        Ok(sum + if meta.is_dir() { size_of(&entry.path())? } else { meta.len() })
+    })
+}
 
 /// How we get root for RetroPie-Setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +262,57 @@ pub fn install(on_line: &dyn Fn(&str)) -> Result<()> {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    /// Stands in for the AppImage: unpacks an `AppRun` that runs `app`.
+    fn appimage(dir: &Path, app: &str) -> PathBuf {
+        let file = dir.join("Skyscraper.AppImage");
+        let script = format!(
+            "#!/bin/sh\n[ \"$1\" = --appimage-extract ] && mkdir squashfs-root && cd squashfs-root || exit 1\n\
+             cat > AppRun <<'END'\n#!/bin/sh\n{app}\nEND\nchmod +x AppRun\n"
+        );
+        // Written by another process: one of ours, forked by another test,
+        // could still have it open, and then it can't be run.
+        let status = Command::new("sh").args(["-c", "printf %s \"$1\" > \"$2\"", "sh", &script]).arg(&file).status();
+        assert!(status.unwrap().success());
+        file
+    }
+
+    #[test]
+    fn installs_the_appimage_unpacked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folders = Folders::in_dir(tmp.path());
+        assert_eq!(own_copy(&folders), None);
+        let program = folders.program(NAME, VERSION);
+        // The second replaces the first.
+        for _ in 0..2 {
+            install_appimage(&appimage(tmp.path(), "touch \"$HOME/made\""), &folders).unwrap();
+            assert_eq!(own_copy(&folders), Some(program.join("AppRun")));
+        }
+        assert_eq!(Record::load(&folders).all().len(), 1);
+        let left = fs::read_dir(program.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1, "nothing but the version's folder");
+        fs::remove_file(program.join("AppRun")).unwrap();
+        assert_eq!(own_copy(&folders), None);
+    }
+
+    #[test]
+    fn one_that_does_not_start_is_not_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folders = Folders::in_dir(tmp.path());
+        let app = "echo error while loading shared libraries: libOpenGL.so.0: cannot open >&2; exit 127";
+        let err = install_appimage(&appimage(tmp.path(), app), &folders).unwrap_err();
+        assert!(err.to_string().contains("libopengl0"), "{err}");
+        assert_eq!(own_copy(&folders), None);
+        assert!(!folders.program(NAME, VERSION).exists());
+        assert_eq!(why_not("x: error while loading shared libraries: libfoo.so.1: no"), "Skyscraper needs libfoo.so.1, which isn't on this system.");
+        assert_eq!(why_not("Segmentation fault"), "Skyscraper doesn't start on this system.");
+    }
+
+    #[test]
+    fn the_download_is_one_version() {
+        assert_eq!(APPIMAGE.matches(VERSION).count(), 2);
+        download::sha256(SHA256);
+    }
 
     fn strings(args: &[OsString]) -> Vec<String> {
         args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
