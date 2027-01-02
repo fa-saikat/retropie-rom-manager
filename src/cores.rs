@@ -14,7 +14,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::download::{self, Checksum, Client, Error, OnProgress};
 use crate::emulators::Core;
@@ -55,6 +55,20 @@ pub fn install(
     Server::libretro().install_all(core, folders, bios, cancel, on_progress)
 }
 
+/// How long a copy of the list is good for.
+const INDEX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// libretro's list of cores, asked for at most once a day. None if there's
+/// no copy of today's and the server can't be reached.
+pub fn index(folders: &Folders) -> Option<String> {
+    Server::libretro().index(folders)
+}
+
+/// `file` is the build with this CRC-32.
+pub fn is_build(file: &Path, crc: u32) -> bool {
+    Checksum::Crc32(crc).check(file).is_ok()
+}
+
 struct Server {
     url: String,
     /// Where the support files are.
@@ -80,6 +94,22 @@ impl Server {
             url += &format!("?{}", now.as_secs());
         }
         in_index(&self.client.text(&url, cancel)?, core.id).ok_or(Error::NotFound)
+    }
+
+    fn index(&self, folders: &Folders) -> Option<String> {
+        let copy = folders.core_index();
+        // An age in the future is an error, so that's asked for again too.
+        let age = fs::metadata(&copy).and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok());
+        if age.is_some_and(|age| age < INDEX_AGE) {
+            return fs::read_to_string(&copy).ok();
+        }
+        let text = self.client.text(&format!("{}/.index-extended", self.url), &AtomicBool::new(false));
+        let text = text.inspect_err(|err| log::info!("couldn't look for updates: {err}")).ok()?;
+        let saved = copy.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&copy, &text));
+        if let Err(err) = saved {
+            log::warn!("couldn't save {}: {err}", copy.display());
+        }
+        Some(text)
     }
 
     fn find(&self, core: &'static Core, bios: &Path, cancel: &AtomicBool) -> Result<Available, Error> {
@@ -143,9 +173,10 @@ impl Server {
             return Err(Error::Other(format!("The server's {} isn't for this kind of computer.", core.name)));
         }
         let size = fs::metadata(&file)?.len();
-        let installed = Installed::new(folders, Kind::Core, core.id, &date, &to, size).map_err(other)?;
+        let mut installed = Installed::new(folders, Kind::Core, core.id, &date, &to, size).map_err(other)?;
         // In one step, so the file and its entry change together.
         Record::update(folders, |record| {
+            installed.previous = record.core(core.id).and_then(|old| keep_previous(old, &date, folders));
             download::install(&file, &to)?;
             record.add(installed.clone());
             Ok(())
@@ -155,13 +186,37 @@ impl Server {
     }
 }
 
+/// Keep a copy of the core `old` before version `new` takes its place. If
+/// the copy of an earlier one is still there, `old` never worked, so that
+/// one stays. Returns the version kept.
+fn keep_previous(old: &Installed, new: &str, folders: &Folders) -> Option<String> {
+    let (now, previous) = (folders.core(&old.name), folders.previous_core(&old.name));
+    if let Some(kept) = old.previous.as_ref().filter(|_| previous.is_file()) {
+        return Some(kept.clone());
+    }
+    if old.version == new || !now.is_file() {
+        return None;
+    }
+    let _ = fs::remove_file(&previous);
+    let kept = fs::create_dir_all(previous.parent()?)
+        // Not every drive can have two names for a file.
+        .and_then(|()| fs::hard_link(&now, &previous).or_else(|_| fs::copy(&now, &previous).map(drop)));
+    match kept {
+        Ok(()) => Some(old.version.clone()),
+        Err(err) => {
+            log::warn!("couldn't keep the previous {}: {err}", old.name);
+            None
+        }
+    }
+}
+
 fn other(err: anyhow::Error) -> Error {
     Error::Other(format!("{err:#}"))
 }
 
 /// Find a core in `.index-extended`, which has lines like
 /// `2026-12-30 e67790b8 dolphin_libretro.so.zip`.
-fn in_index(index: &str, id: &str) -> Option<(String, u32)> {
+pub fn in_index(index: &str, id: &str) -> Option<(String, u32)> {
     index.lines().find_map(|line| {
         let mut words = line.split_whitespace();
         let (date, crc, file) = (words.next()?, words.next()?, words.next()?);
@@ -262,7 +317,8 @@ mod tests {
     /// else is left.
     fn on_disk(folders: &Folders) -> Option<(Vec<u8>, String)> {
         for (dir, most) in [(folders.cores(), 1), (folders.downloads(), 0)] {
-            let files: Vec<_> = fs::read_dir(dir).into_iter().flatten().map(|e| e.unwrap().path()).collect();
+            let files = fs::read_dir(dir).into_iter().flatten().map(|e| e.unwrap().path());
+            let files: Vec<_> = files.filter(|path| !path.ends_with("previous")).collect();
             assert!(files.len() <= most, "{files:?}");
         }
         let date = Record::load(folders).core("snes9x").map(|i| i.version.clone());
@@ -282,6 +338,46 @@ mod tests {
             assert_eq!(on_disk(&folders), Some((core, date.into())));
         }
         assert_eq!(Record::load(&folders).all().len(), 1);
+    }
+
+    #[test]
+    fn an_update_keeps_the_last_build_that_worked() {
+        let (tmp, fake) = (tempfile::tempdir().unwrap(), Fake::new());
+        let folders = Folders::in_dir(tmp.path());
+        let install = |date: &str, text: &str| {
+            let core = elf(62, text);
+            fake.snes9x(date, &core, crc32fast::hash(&core));
+            fake.install(&folders).unwrap().previous
+        };
+        let kept = || fs::read(folders.previous_core("snes9x")).ok();
+        assert_eq!(install("2026-10-01", "one"), None);
+        assert_eq!(install("2026-10-01", "one"), None, "the same build again");
+        assert_eq!(kept(), None);
+        assert_eq!(install("2026-11-01", "two").as_deref(), Some("2026-10-01"));
+        // "two" never ran, so "one" is still the one to go back to.
+        assert_eq!(install("2026-12-01", "three").as_deref(), Some("2026-10-01"));
+        assert_eq!(kept(), Some(elf(62, "one")));
+        assert_eq!(on_disk(&folders), Some((elf(62, "three"), "2026-12-01".into())));
+    }
+
+    #[test]
+    fn asks_for_the_list_once_a_day() {
+        let (tmp, fake) = (tempfile::tempdir().unwrap(), Fake::new());
+        let folders = Folders::in_dir(tmp.path());
+        let index = || fake.server.index(&folders);
+        assert_eq!(index(), None, "no list, and nothing is saved");
+        fake.put("/.index-extended", "one");
+        assert_eq!(index().as_deref(), Some("one"));
+        fake.put("/.index-extended", "two");
+        assert_eq!(index().as_deref(), Some("one"));
+        for from_now in [-25 * 3600, 3600] {
+            let now = SystemTime::now();
+            let hours = Duration::from_secs(i64::abs(from_now) as u64);
+            let at = if from_now < 0 { now - hours } else { now + hours };
+            fs::write(folders.core_index(), "old").unwrap();
+            File::options().write(true).open(folders.core_index()).unwrap().set_modified(at).unwrap();
+            assert_eq!(index().as_deref(), Some("two"));
+        }
     }
 
     #[test]

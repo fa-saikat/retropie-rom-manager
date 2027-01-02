@@ -17,6 +17,7 @@ use crate::{cli, config};
 use crate::bios;
 use crate::detect;
 use crate::launch;
+use crate::manage;
 use crate::library::{self, GameEntry, Libraries};
 use crate::scraper::{self, GameMeta, ScrapeStatus, ScraperSettings};
 use crate::skyscraper_setup;
@@ -175,6 +176,10 @@ pub struct RootView {
     pub(super) shares_art: bool,
     /// The chosen games folder, if it wasn't there when the library was read.
     pub(super) missing_root: Option<PathBuf>,
+    /// What ROM Manager downloaded (#91), read when the emulator library
+    /// opens.
+    pub(super) downloads: Vec<manage::Download>,
+    pub(super) downloads_task: Task<()>,
     pub(super) view_mode: ViewMode,
     pub(super) search: Entity<InputState>,
     pub(super) query: String,
@@ -249,6 +254,8 @@ impl RootView {
             page: Page::System,
             selected: startup.selected,
             missing_root: None,
+            downloads: Vec::new(),
+            downloads_task: Task::ready(()),
             enabled: Vec::new(),
             saved: startup.saved,
             runnable: HashSet::new(),
@@ -510,6 +517,7 @@ impl RootView {
         self.emu_search.update(cx, |s, cx| s.set_value("", window, cx));
         self.nav.focus = super::nav::Focus::Library(0);
         self.nav.scroll.set_offset(point(px(0.), px(0.)));
+        self.load_downloads(true, cx);
         cx.notify();
     }
 
@@ -1148,7 +1156,7 @@ impl RootView {
         let started = detect::representative(system, entry)
             .ok_or_else(|| anyhow::anyhow!("no ROM file to start"))
             .and_then(|rom| launch::start(system, &rom));
-        let launch::Running { emulator, mut child, log } = match started {
+        let launch::Running { emulator, mut child, log, own_core } = match started {
             Ok(running) => running,
             Err(err) => {
                 window.push_notification(
@@ -1182,11 +1190,16 @@ impl RootView {
                     }),
                     Err(err) => Some(err.to_string()),
                 };
-                if let Some(detail) = failure {
+                if let Some(mut detail) = failure {
+                    if own_core.is_some_and(|id| this.can_go_back(id)) {
+                        detail += &format!("\n\n{emulator} was updated recently. To use the previous build, open Downloaded in the emulator library.");
+                    }
                     window.push_notification(
                         Notification::error(detail).title(format!("{title} stopped with an error")).autohide(false),
                         cx,
                     );
+                } else if let Some(id) = own_core {
+                    this.core_worked(id, cx);
                 }
                 cx.notify();
             })

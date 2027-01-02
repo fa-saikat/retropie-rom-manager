@@ -58,6 +58,8 @@ pub struct DownloadJob {
     cancel: Arc<AtomicBool>,
     /// The game to start once it's installed.
     then: Option<(&'static SystemDef, GameEntry)>,
+    /// It replaces an older one.
+    update: bool,
 }
 
 impl DownloadJob {
@@ -73,7 +75,7 @@ fn percent((done, total): (u64, Option<u64>)) -> Option<u32> {
 }
 
 /// What the licence means for the user, in a sentence.
-fn terms(core: &Core) -> String {
+pub(super) fn terms(core: &Core) -> String {
     if core.non_commercial {
         format!("It's free for personal use, but can't be sold ({}).", core.licence)
     } else {
@@ -141,7 +143,7 @@ impl RootView {
     }
 
     /// Download and install `target` in the background.
-    fn start_download(
+    pub(super) fn start_download(
         &mut self,
         target: Target,
         then: Option<(&'static SystemDef, GameEntry)>,
@@ -151,9 +153,10 @@ impl RootView {
         if self.download_job.is_some() {
             return;
         }
+        let update = self.downloads.iter().any(|d| d.name == target.name());
         let progress = Arc::new(Mutex::new((0, None)));
         let cancel = Arc::new(AtomicBool::new(false));
-        self.download_job = Some(DownloadJob { target, progress: progress.clone(), cancel: cancel.clone(), then });
+        self.download_job = Some(DownloadJob { target, progress: progress.clone(), cancel: cancel.clone(), then, update });
         // A game's details would cover the progress row and its Cancel.
         window.close_sheet(cx);
         self.poll_download(cx);
@@ -180,8 +183,13 @@ impl RootView {
     fn download_done(&mut self, result: Result<(), Error>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(job) = self.download_job.take() else { return };
         self.check_emulators();
+        self.load_downloads(false, cx);
         cx.notify();
         match result {
+            Ok(()) if job.update => {
+                self.refresh(cx);
+                window.push_notification(Notification::success(format!("Updated {}", job.target.name())), cx);
+            }
             Ok(()) if matches!(job.target, Target::Skyscraper) => self.skyscraper_ready(window, cx),
             Ok(()) => {
                 // Only if the user is still there, waiting for it.
@@ -196,7 +204,7 @@ impl RootView {
             }
             Err(Error::Cancelled) => {}
             Err(err) => window.push_notification(
-                Notification::error(err.to_string()).title(format!("Couldn't install {}", job.target.name())).autohide(false),
+                Notification::error(err.to_string()).title(format!("Couldn't {} {}", if job.update { "update" } else { "install" }, job.target.name())).autohide(false),
                 cx,
             ),
         }

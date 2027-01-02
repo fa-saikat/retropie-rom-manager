@@ -29,12 +29,14 @@ use std::{fs, io};
 
 use crate::download::{self, Checksum, Client, Error, OnProgress};
 use crate::installs::{Folders, Installed, Kind, Record};
+use crate::manage;
 use crate::scraper::{self, strip_ansi};
 
-const NAME: &str = "skyscraper";
+/// Its name in the record.
+pub const NAME: &str = "skyscraper";
 /// One fixed version, so its checksum can be checked. A new one comes with a
 /// new ROM Manager.
-const VERSION: &str = "3.21.2";
+pub const VERSION: &str = "3.21.2";
 const APPIMAGE: &str = "https://github.com/Gemba/skyscraper/releases/download/3.21.2/Skyscraper-3.21.2-x86_64.AppImage";
 const SHA256: &str = "e6fbd7b940a878b0d072914eb707c2da131dfe3877358841d8fe73282765396e";
 /// Size of the download, in bytes.
@@ -93,6 +95,12 @@ fn install_appimage(appimage: &Path, folders: &Folders) -> Result<(), Error> {
         }
         download::install(&unpacked, &to)?;
         record.add(installed);
+        // It started just now, so an older version isn't needed any more.
+        let old = |i: &&Installed| i.kind == Kind::Program && i.name == NAME && i.version != VERSION;
+        for old in record.all().iter().filter(old).cloned().collect::<Vec<_>>() {
+            manage::delete_files(folders, &old)?;
+            record.forget(&old);
+        }
         Ok(())
     })
     .map_err(|err| err.downcast::<Error>().unwrap_or_else(|err| Error::Other(format!("{err:#}"))))
@@ -293,6 +301,25 @@ mod tests {
         assert_eq!(left, 1, "nothing but the version's folder");
         fs::remove_file(program.join("AppRun")).unwrap();
         assert_eq!(own_copy(&folders), None);
+    }
+
+    #[test]
+    fn an_update_replaces_the_older_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folders = Folders::in_dir(tmp.path());
+        let old = folders.program(NAME, "3.0.0");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("AppRun"), "").unwrap();
+        let item = Installed::new(&folders, Kind::Program, NAME, "3.0.0", &old, 1).unwrap();
+        Record::update(&folders, |r| { r.add(item); Ok(()) }).unwrap();
+        assert_eq!(manage::list(&folders, None)[0].update.as_deref(), Some(VERSION));
+
+        install_appimage(&appimage(tmp.path(), "false"), &folders).unwrap_err();
+        assert_eq!(own_copy(&folders), Some(old.join("AppRun")), "the old one stays if the new one fails");
+        install_appimage(&appimage(tmp.path(), "true"), &folders).unwrap();
+        assert!(!old.exists());
+        assert_eq!(own_copy(&folders), Some(folders.program(NAME, VERSION).join("AppRun")));
+        assert_eq!(manage::list(&folders, None).iter().map(|d| d.update.clone()).collect::<Vec<_>>(), [None]);
     }
 
     #[test]

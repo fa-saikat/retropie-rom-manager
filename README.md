@@ -242,6 +242,20 @@ the folder's full path in `~/.config/retropie-rom-manager/roms_dir` or
 `bios_dir`. A BIOS folder you choose this way gets no links to
 `~/RetroPie/BIOS`.
 
+### Updating and removing emulators
+
+Downloaded, in the emulator library, lists the emulators and the Skyscraper that
+ROM Manager downloaded. Emulators from RetroPie or your distribution aren't
+listed, and the app never changes them.
+
+libretro rebuilds its emulators every night, so the app offers an update only
+when yours is at least 30 days older. It looks at most once a day, when you open
+the emulator library, and never updates without asking. Save states may not load
+in a newer build. The old build is kept until a game has run with the new one,
+and Use previous puts it back.
+
+Removing an emulator keeps your games, BIOS files, saves and settings.
+
 ### Scraping
 
 The app runs Skyscraper the same way RetroPie-Setup's menu does. First it

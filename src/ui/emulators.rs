@@ -6,7 +6,7 @@
 //! a notification confirms it); "Open" on a listed system goes to it.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::tag::Tag;
@@ -109,6 +109,20 @@ impl RootView {
             ),
             cx,
         );
+        let download_row = self.render_download(fullscreen, cx);
+        let updates = self.downloads.iter().filter(|d| d.update.is_some()).count();
+        let downloads = (!self.downloads.is_empty()).then(|| {
+            let label = match updates {
+                0 => "Downloaded".to_string(),
+                n => format!("Downloaded · {}", plural(n, "update")),
+            };
+            let button = Button::new("open-downloads").icon(Icon::new(IconName::Download)).label(label);
+            let button = if updates > 0 { button.primary() } else { button.outline() };
+            let button = button
+                .tooltip("Update or remove what ROM Manager downloaded")
+                .on_click(cx.listener(|this, _, window, cx| this.open_downloads(window, cx)));
+            nav::ringed(button, focused_header == Some(HeaderItem::Downloads), radius, ring)
+        });
         let t = cx.theme();
 
         let chip = |label: String| {
@@ -129,6 +143,7 @@ impl RootView {
                     .gap_4()
                     .items_center()
                     .child(div().flex_1().min_w_0().text_2xl().font_medium().child("Emulator library"))
+                    .children(downloads)
                     .child(search),
             )
             .child(
@@ -143,7 +158,7 @@ impl RootView {
                     .gap_1p5()
                     .child(chip(plural(SYSTEMS.len(), "system")))
                     .child(chip(format!("{} in your list", self.enabled.len())))
-                    .child(chip(format!("{installed} emulators installed"))),
+                    .child(chip(format!("{} installed", plural(installed, "emulator")))),
             );
 
         // Maker filter chips: All, then each maker with its count.
@@ -246,6 +261,7 @@ impl RootView {
             .p(px(super::library::CONTENT_PADDING))
             .gap_5()
             .child(header)
+            .children(download_row)
             .child(filters)
             .children(body)
             .child(div().text_xs().text_color(t.muted_foreground.opacity(0.8)).child(
