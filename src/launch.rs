@@ -317,6 +317,8 @@ pub struct Running {
     pub child: Child,
     /// The emulator's output, for explaining a crash.
     pub log: PathBuf,
+    /// The core it runs, if that's one ROM Manager downloaded.
+    pub own_core: Option<&'static str>,
 }
 
 /// The program to start for `rom`. RetroPie's commands are shell text, so
@@ -366,7 +368,11 @@ pub fn start(system: &SystemDef, rom: &Path) -> Result<Running> {
         .stderr(out)
         .spawn()
         .with_context(|| format!("couldn't start {emulator}"))?;
-    Ok(Running { emulator, child, log })
+    let own_core = match &pick {
+        Pick::Core { core, file, .. } if *file == Folders::of_user()?.core(core.id) => Some(core.id),
+        _ => None,
+    };
+    Ok(Running { emulator, child, log, own_core })
 }
 
 /// Last few lines of a run's output, for an error message: the errors if

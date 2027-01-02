@@ -95,6 +95,8 @@ pub enum HeaderItem {
     AddRom,
     /// Cancel on the row of an emulator being downloaded (#97).
     CancelDownload,
+    /// What ROM Manager downloaded, on the emulator library (#91).
+    Downloads,
     /// The button on the notice under the header, when it has one.
     Notice,
     Search,
@@ -200,10 +202,16 @@ impl RootView {
     /// above the games. Up and Down move between rows (#58).
     pub(super) fn header_rows(&self, fullscreen: bool) -> Vec<Vec<HeaderItem>> {
         if self.page == Page::Emulators {
-            return vec![std::iter::once(HeaderItem::Maker(None))
-                .chain(systems::MAKERS.iter().map(|m| HeaderItem::Maker(Some(*m))))
-                .chain([HeaderItem::Search])
-                .collect()];
+            let mut title = vec![HeaderItem::Search];
+            if !self.downloads.is_empty() {
+                title.insert(0, HeaderItem::Downloads);
+            }
+            let makers = systems::MAKERS.iter().map(|m| HeaderItem::Maker(Some(*m)));
+            let mut rows = vec![title, std::iter::once(HeaderItem::Maker(None)).chain(makers).collect()];
+            if self.download_job.is_some() {
+                rows.insert(1, vec![HeaderItem::CancelDownload]);
+            }
+            return rows;
         }
         let mut title = Vec::new();
         if !fullscreen {
@@ -557,6 +565,7 @@ impl RootView {
                 HeaderItem::Scrape => self.start_scrape(Vec::new(), window, cx),
                 HeaderItem::Bios => self.open_bios_list(window, cx),
                 HeaderItem::AddRom => self.pick_and_install(window, cx),
+                HeaderItem::Downloads => self.open_downloads(window, cx),
                 HeaderItem::CancelDownload => self.cancel_download(cx),
                 HeaderItem::Notice => self.run_notice_action(window, cx),
                 // No keyboard is expected in fullscreen: type on screen (#56).

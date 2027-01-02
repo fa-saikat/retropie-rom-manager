@@ -10,11 +10,10 @@ mod detect;
 mod download;
 mod emulators;
 mod gamepad;
-// Parts are for updates and removal (#91).
-#[allow(dead_code)]
 mod installs;
 mod launch;
 mod library;
+mod manage;
 mod retroarch;
 mod scraper;
 mod skyscraper_setup;

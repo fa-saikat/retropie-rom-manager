@@ -59,6 +59,17 @@ impl Folders {
         self.cores().join(format!("{id}_libretro.so"))
     }
 
+    /// The build of the core `id` that an update replaced, kept until the new
+    /// one has worked.
+    pub fn previous_core(&self, id: &str) -> PathBuf {
+        self.cores().join("previous").join(format!("{id}_libretro.so"))
+    }
+
+    /// The last copy of libretro's list of cores.
+    pub fn core_index(&self) -> PathBuf {
+        self.cache.join("cores.index")
+    }
+
     /// Where version `version` of the program `name` goes.
     pub fn program(&self, name: &str, version: &str) -> PathBuf {
         self.data.join("emulators").join(name).join(version)
@@ -104,6 +115,12 @@ pub struct Installed {
     path: PathBuf,
     /// Size on disk, in bytes.
     pub size: u64,
+    /// The version in `Folders::previous_core`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
+    /// A newer version the user went back from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected: Option<String>,
 }
 
 impl Installed {
@@ -114,7 +131,7 @@ impl Installed {
             .ok()
             .filter(|p| stays_inside(p))
             .ok_or_else(|| anyhow!("{} isn't in ROM Manager's folder", path.display()))?;
-        Ok(Self { kind, name: name.into(), version: version.into(), path: relative.into(), size })
+        Ok(Self { kind, name: name.into(), version: version.into(), path: relative.into(), size, previous: None, rejected: None })
     }
 
     /// Where it is on disk. None if the record names a place outside the

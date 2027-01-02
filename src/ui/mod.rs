@@ -2,6 +2,7 @@ mod bigpicture;
 mod bios;
 mod browser;
 mod details;
+mod downloads;
 mod emulators;
 mod install;
 mod library;
